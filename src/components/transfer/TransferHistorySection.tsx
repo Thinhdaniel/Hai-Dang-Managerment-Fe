@@ -1,5 +1,5 @@
 import { Button, Card, Empty, Table, Tooltip, Typography, type TableColumnsType } from 'antd';
-import { CheckCircleOutlined, CheckOutlined, CloseOutlined, StopOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, CheckOutlined, CloseOutlined, EyeOutlined, StopOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { Transfer } from '../../core/types';
 import ConfirmAction from '../shared/ConfirmAction';
@@ -14,6 +14,7 @@ type TransferHistorySectionProps = {
     completingTransferId?: string | null;
     rejectingTransferId?: string | null;
     cancellingTransferId?: string | null;
+    onView?: (transfer: Transfer) => void;
     onCreate?: () => void;
     onApprove?: (transfer: Transfer) => void;
     onComplete?: (transfer: Transfer) => void;
@@ -32,6 +33,7 @@ const TransferHistorySection = ({
     completingTransferId,
     rejectingTransferId,
     cancellingTransferId,
+    onView,
     onCreate,
     onApprove,
     onComplete,
@@ -44,7 +46,16 @@ const TransferHistorySection = ({
             dataIndex: 'transferDate',
             key: 'transferDate',
             width: 140,
-            render: (value: string) => <span className='font-semibold text-slate-800'>{formatDate(value)}</span>,
+            render: (value: string, record) => (
+                <div className='flex flex-col items-start gap-1'>
+                    <span className='font-semibold text-slate-800'>{formatDate(value)}</span>
+                    {onView && (
+                        <Button type='link' icon={<EyeOutlined />} className='!px-0' onClick={() => onView(record)}>
+                            Xem chi tiết
+                        </Button>
+                    )}
+                </div>
+            ),
         },
         {
             title: 'LỘ TRÌNH',

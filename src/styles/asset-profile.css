@@ -1,0 +1,236 @@
+.asset-detail-page {
+    --asset-profile-ink: #172126;
+    --asset-profile-muted: #52616b;
+    --asset-profile-line: #dde5e8;
+    --asset-profile-surface: #fff;
+}
+
+.asset-profile-header {
+    padding: 4px 0 18px;
+    border-bottom: 1px solid var(--asset-profile-line);
+}
+
+.asset-profile-nav,
+.asset-profile-meta,
+.asset-profile-actions,
+.asset-profile-header-location,
+.asset-profile-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.asset-profile-nav {
+    margin-bottom: 8px;
+}
+
+.asset-profile-nav .ant-btn {
+    padding-inline: 6px;
+}
+
+.asset-profile-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.asset-profile-title.ant-typography {
+    margin: 0 0 8px;
+    color: var(--asset-profile-ink);
+    font-size: 25px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.asset-profile-meta {
+    gap: 6px 10px;
+    overflow-wrap: anywhere;
+}
+
+.asset-profile-meta code {
+    margin-inline: 0;
+    overflow-wrap: anywhere;
+}
+
+.asset-profile-header-location {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    margin: 9px 0 0;
+    color: var(--asset-profile-muted);
+    overflow-wrap: anywhere;
+}
+
+.asset-profile-actions {
+    flex: 0 0 auto;
+}
+
+.asset-profile-actions .ant-btn {
+    min-height: 40px;
+}
+
+.asset-profile-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+}
+
+.asset-profile-identification,
+.asset-profile-section {
+    min-width: 0;
+    padding: 20px;
+    border: 1px solid var(--asset-profile-line);
+    border-radius: 8px;
+    background: var(--asset-profile-surface);
+}
+
+.asset-profile-identification,
+.asset-profile-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+}
+
+.asset-profile-identification {
+    gap: 24px;
+}
+
+.asset-profile-identity {
+    min-width: 0;
+}
+
+.asset-profile-identification h2,
+.asset-profile-section h2 {
+    margin: 0 0 10px;
+    color: var(--asset-profile-ink);
+    font-size: 16px;
+    font-weight: 650;
+    line-height: 1.5;
+}
+
+.asset-profile-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 18px;
+    margin: 0;
+}
+
+.asset-profile-facts-single {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.asset-profile-facts > div {
+    min-width: 0;
+    padding: 10px 0;
+    border-top: 1px solid var(--asset-profile-line);
+}
+
+.asset-profile-facts dt {
+    margin-bottom: 3px;
+    color: var(--asset-profile-muted);
+    font-size: 12px;
+}
+
+.asset-profile-facts dd {
+    margin: 0;
+    color: var(--asset-profile-ink);
+    font-size: 14px;
+    font-weight: 550;
+    overflow-wrap: anywhere;
+}
+
+.asset-profile-facts dd .ant-tag {
+    white-space: normal;
+}
+
+.asset-profile-specs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.asset-profile-rows > * + * {
+    border-top: 1px solid var(--asset-profile-line);
+}
+
+.asset-profile-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    padding: 10px 0;
+    overflow-wrap: anywhere;
+}
+
+.asset-profile-row > div {
+    min-width: 0;
+}
+
+.asset-profile-row-actions {
+    justify-content: flex-end;
+}
+
+.asset-profile-row h3 {
+    margin: 0;
+    color: var(--asset-profile-ink);
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.asset-profile-row p {
+    margin: 4px 0 0;
+    color: var(--asset-profile-muted);
+    font-size: 13px;
+}
+
+.asset-profile-row time {
+    flex: none;
+}
+
+@media (max-width: 767px) {
+    .asset-profile-heading {
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+
+    .asset-profile-title.ant-typography {
+        font-size: 21px;
+    }
+
+    .asset-profile-header {
+        padding-bottom: 12px;
+    }
+
+    .asset-profile-identification,
+    .asset-profile-columns {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
+    }
+
+    .asset-profile-identification,
+    .asset-profile-section {
+        padding: 14px;
+    }
+
+    .asset-profile-identification > section {
+        grid-row: 1;
+    }
+
+    .asset-profile-overview {
+        gap: 14px;
+    }
+
+    .asset-profile-specs {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .asset-profile-row {
+        flex-wrap: wrap;
+        gap: 6px 12px;
+    }
+
+    .asset-profile-row-actions {
+        justify-content: flex-start;
+    }
+}

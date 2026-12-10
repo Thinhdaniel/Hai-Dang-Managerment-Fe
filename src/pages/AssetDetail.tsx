@@ -1,13 +1,13 @@
-import React, { lazy, useMemo, useState } from 'react';
+import React, { lazy, useMemo, useRef, useState } from 'react';
 import {
     Alert,
     App,
     Button,
     Card,
-    Descriptions,
+    Dropdown,
     Empty,
-    Image,
-    Segmented,
+    Modal,
+    Select,
     Spin,
     Tag,
     Tabs,
@@ -17,10 +17,7 @@ import {
 } from 'antd';
 import {
     ArrowLeftOutlined,
-    CalendarOutlined,
-    DeleteOutlined,
     EditOutlined,
-    AimOutlined,
     EnvironmentOutlined,
     FileDoneOutlined,
     HistoryOutlined,
@@ -28,11 +25,13 @@ import {
     RollbackOutlined,
     SwapOutlined,
     ToolOutlined,
-    WalletOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import dayjs from 'dayjs';
+import { ChevronRight, MapPin, MoreHorizontal, QrCode } from 'lucide-react';
+import type { MenuProps } from 'antd';
+import AssetPhotoGallery from '../components/AssetPhotoGallery';
 import AppBreadcrumb from '../components/navigation/AppBreadcrumb';
 import LazyBoundary from '../components/shared/LazyBoundary';
 import TransferHistorySection from '../components/transfer/TransferHistorySection';
@@ -46,7 +45,13 @@ import { borrowingService } from '../core/services/borrowing.service';
 import { maintenanceService } from '../core/services/maintenance.service';
 import { qrScanLogService } from '../core/services/qr-scan-log.service';
 import { transferService } from '../core/services/transfer.service';
-import { ASSET_OWNERSHIP_LABEL, isAssetInDisposalFlow, isReturnedToPartner } from '../core/constants';
+import {
+    ASSET_OWNERSHIP_LABEL,
+    MAINTENANCE_TYPE_LABEL,
+    isAssetInDisposalFlow,
+    isReturnedToPartner,
+} from '../core/constants';
+import '../styles/asset-profile.css';
 import {
     AssetStatus,
     BorrowingDirection,
@@ -79,6 +84,7 @@ const STATUS_CFG: Record<AssetStatus, { label: string; color: string; badge: str
 };
 
 const MAINT_LABEL: Record<string, string> = {
+    cancelled: 'Đã hủy',
     completed: 'Hoàn thành',
     overdue: 'Quá hạn',
     in_progress: 'Đang làm',
@@ -152,18 +158,16 @@ const formatDate = (value?: string) => (value ? dayjs(value).format('DD/MM/YYYY'
 const formatDateTime = (value?: string) => (value ? dayjs(value).format('DD/MM/YYYY HH:mm') : '-');
 const formatMoney = (value?: number) => (value ? `${value.toLocaleString('vi-VN')} đ` : '-');
 const renderArea = (value?: string) => value || 'Chưa chỉ định khu vực';
-const formatRelativeVi = (value?: string) => {
-    if (!value) return '';
-    const diffMs = Date.now() - new Date(value).getTime();
-    const min = Math.floor(diffMs / 60000);
-    if (min < 1) return 'vừa xong';
-    if (min < 60) return `${min} phút trước`;
-    const hours = Math.floor(min / 60);
-    if (hours < 24) return `${hours} giờ trước`;
-    const days = Math.floor(hours / 24);
-    if (days < 30) return `${days} ngày trước`;
-    return dayjs(value).format('DD/MM/YYYY');
-};
+const HISTORY_FILTERS = [
+    { value: 'all', label: 'Tất cả hoạt động' },
+    { value: 'maintenance', label: 'Bảo trì' },
+    { value: 'transfer', label: 'Điều chuyển' },
+    { value: 'borrowing', label: 'Mượn / trả' },
+    { value: 'disposal', label: 'Thanh lý' },
+    { value: 'qr-scan', label: 'Quét QR (20 gần nhất)' },
+] as const;
+
+type HistoryFilter = (typeof HISTORY_FILTERS)[number]['value'];
 
 const getTransferAssets = (transfer: Transfer) => {
     if (transfer.assets?.length) return transfer.assets;
@@ -180,67 +184,94 @@ const getTransferAssetLabel = (transfer: Transfer) => {
 const getDisposalRecordDate = (record: AssetDisposalItem) =>
     record.disposedAt || record.checkedAt || record.updatedAt || record.createdAt;
 
-const MetricCard = ({ title, value, icon }: { title: string; value: React.ReactNode; icon: React.ReactNode }) => (
-    <Card variant='outlined' className='asset-detail-metric-card h-full'>
-        <div className='flex items-start justify-between gap-3'>
-            <div>
-                <Text type='secondary' className='text-xs font-semibold tracking-wide uppercase'>
-                    {title}
-                </Text>
-                <div className='mt-2 text-xl font-bold text-slate-900'>{value}</div>
-            </div>
-            <div className='flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-600'>
-                {icon}
-            </div>
-        </div>
-    </Card>
-);
+type ProfileQuery = { isLoading: boolean; isError: boolean; refetch: () => Promise<unknown> };
 
-const AssetDetail: React.FC = () => {
-    const { id = '' } = useParams();
+function ProfileQueryNotice({ sources }: { sources: { label: string; query: ProfileQuery }[] }) {
+    const failed = sources.filter(({ query }) => query.isError);
+    if (failed.length) {
+        return (
+            <Alert
+                showIcon
+                type='warning'
+                className='mb-3'
+                title={`Không tải được ${failed.map(({ label }) => label).join(', ')}`}
+                action={
+                    <Button size='small' onClick={() => failed.forEach(({ query }) => void query.refetch())}>
+                        Thử lại
+                    </Button>
+                }
+            />
+        );
+    }
+    return sources.some(({ query }) => query.isLoading) ? (
+        <div role='status' className='mb-3 flex items-center gap-2 text-sm text-slate-600'>
+            <Spin size='small' /> Đang tải dữ liệu
+        </div>
+    ) : null;
+}
+
+const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
     const navigate = useNavigate();
     const { role } = useAuth();
     const queryClient = useQueryClient();
     const { message } = App.useApp();
     const canManage = hasManagerAccess(role);
+    const canEdit = can(role, 'asset.write');
+    const canTransfer = can(role, 'transfer.write');
+    const canBorrow = can(role, 'borrowing.write');
+    const canCreateMaintenance = can(role, 'maintenance.create');
+    const canViewQrLog = can(role, 'qrscanlog.view');
     const canUpdateStatus = can(role, 'asset.status');
 
     const [isFormOpen, setIsFormOpen] = useState(false);
     const [isMaintenanceOpen, setIsMaintenanceOpen] = useState(false);
     const [isTransferOpen, setIsTransferOpen] = useState(false);
     const [statusDraft, setStatusDraft] = useState<AssetStatus | undefined>();
+    const [statusError, setStatusError] = useState<string>();
     const [approvingId, setApprovingId] = useState<string | null>(null);
     const [completingId, setCompletingId] = useState<string | null>(null);
     const [handoverTransfer, setHandoverTransfer] = useState<Transfer | null>(null);
     const [tab, setTab] = useState('overview');
+    const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+    const tabsStart = useRef<HTMLDivElement>(null);
 
-    const { data: asset, isLoading } = useQuery({
+    const openTab = (nextTab: string) => {
+        setTab(nextTab);
+        tabsStart.current?.scrollIntoView({ block: 'start' });
+    };
+
+    const assetQuery = useQuery({
         queryKey: ['asset', id],
         queryFn: () => assetService.getById(id),
         enabled: Boolean(id),
     });
     const { data: plants = [] } = useQuery({ queryKey: ['plants'], queryFn: () => plantService.getAll() });
     const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: () => brandService.getAll() });
-    const { data: maintenances = [] } = useQuery({
+    const maintenanceQuery = useQuery({
         queryKey: ['maintenances', 'asset', id],
         queryFn: () => maintenanceService.getByAsset(id),
         enabled: Boolean(id),
     });
-    const { data: transfers = [] } = useQuery({
+    const transferQuery = useQuery({
         queryKey: ['transfers', 'asset', id],
         queryFn: () => transferService.getByAsset(id),
         enabled: Boolean(id),
     });
-    const { data: borrowings = [] } = useQuery({
+    const borrowingQuery = useQuery({
         queryKey: ['borrowings', 'asset', id],
         queryFn: () => borrowingService.getByAsset(id),
         enabled: Boolean(id),
     });
-    const { data: qrScanLogResponse } = useQuery({
+    const qrQuery = useQuery({
         queryKey: ['qr-scan-logs', 'asset', id],
         queryFn: () => qrScanLogService.getAll({ assetId: id, page: 1, limit: 20 }),
-        enabled: Boolean(id && canManage),
+        enabled: Boolean(id && canViewQrLog),
     });
+    const { data: asset, isLoading } = assetQuery;
+    const { data: maintenances = [] } = maintenanceQuery;
+    const { data: transfers = [] } = transferQuery;
+    const { data: borrowings = [] } = borrowingQuery;
+    const { data: qrScanLogResponse } = qrQuery;
 
     const invalidateAsset = () => {
         queryClient.invalidateQueries({ queryKey: ['asset', id] });
@@ -258,7 +289,12 @@ const AssetDetail: React.FC = () => {
     const statusMutation = useMutation({
         mutationFn: ({ nextStatus, note }: { nextStatus: AssetStatus; note?: string }) =>
             assetService.updateStatus(id, nextStatus, note),
-        onSuccess: invalidateAsset,
+        onSuccess: (updatedAsset) => {
+            queryClient.setQueryData(['asset', id], (current: Asset | undefined) =>
+                current ? { ...current, status: updatedAsset.status } : updatedAsset
+            );
+            invalidateAsset();
+        },
     });
 
     const createTransferMutation = useMutation({
@@ -307,24 +343,33 @@ const AssetDetail: React.FC = () => {
     const historyItems = useMemo(() => {
         const disposalRecords = asset?.disposalRecords ?? [];
         const maintenanceItems = maintenances.map((item: Maintenance) => ({
+            kind: 'maintenance' as const,
+            href: `/maintenances?maintenance=${encodeURIComponent(item.id)}`,
             key: `m-${item.id}`,
-            date: item.endDate || item.startDate,
+            date: (item.status === 'completed' && item.endDate) || item.createdAt || item.startDate,
             color: item.status === 'completed' ? 'green' : item.status === 'overdue' ? 'red' : 'orange',
-            title: `Bảo trì ${item.type}`,
+            title: `Bảo trì ${(MAINTENANCE_TYPE_LABEL[item.type] || '').toLocaleLowerCase('vi')}`.trim(),
             description: item.description,
             meta: item.technician ? `Kỹ thuật viên: ${item.technician}` : undefined,
         }));
         const transferItems = transfers.map((item: Transfer) => ({
+            kind: 'transfer' as const,
+            href: `/transfers/${item.id}`,
             key: `t-${item.id}`,
-            date: item.transferDate,
+            date: item.completedAt || item.cancelledAt || item.approvedAt || item.createdAt || item.transferDate,
             color: item.status === 'completed' ? 'blue' : item.status === 'rejected' ? 'red' : 'gray',
             title: `Điều chuyển: ${item.fromPlant?.name || '?'} → ${item.toPlant?.name || '?'}`,
             description: item.reason,
             meta: getTransferAssetLabel(item),
         }));
         const borrowingItems = borrowings.map((item: Borrowing) => ({
+            kind: 'borrowing' as const,
+            href:
+                item.direction === BorrowingDirection.OUTBOUND && (item.batchId || item.batch?.id)
+                    ? `/borrowings/outbound/${item.batchId || item.batch?.id}`
+                    : `/borrowings/${item.id}`,
             key: `b-${item.id}`,
-            date: item.returnTime || item.borrowTime,
+            date: (item.status === BorrowingStatus.RETURNED && item.returnTime) || item.borrowTime,
             color: item.status === 'returned' ? 'green' : 'gold',
             title: item.status === 'returned' ? 'Đã trả máy' : `Giao dịch ${item.type}`,
             description: item.purpose || item.partnerName || '',
@@ -336,7 +381,7 @@ const AssetDetail: React.FC = () => {
             const entries = [
                 {
                     key: `d-${item.id}`,
-                    date: getDisposalRecordDate(item),
+                    date: item.checkedAt || item.createdAt,
                     color: item.status === 'disposed' ? 'gray' : 'orange',
                     title: `${batchCode}: ${itemStatus.label}`,
                     description:
@@ -370,13 +415,28 @@ const AssetDetail: React.FC = () => {
                 });
             }
 
-            return entries;
+            return entries.map((entry) => ({
+                ...entry,
+                kind: 'disposal' as const,
+                href: item.batchId && canManage ? `/assets/disposals/${item.batchId}` : undefined,
+            }));
         });
 
-        return [...maintenanceItems, ...transferItems, ...borrowingItems, ...disposalItems].sort(
+        const qrItems = (qrScanLogResponse?.data ?? []).map((log) => ({
+            key: `qr-${log.id}`,
+            kind: 'qr-scan' as const,
+            href: undefined,
+            date: log.createdAt,
+            color: QR_SCAN_RESULT_LABEL[log.result]?.color ?? 'gray',
+            title: QR_SCAN_ACTION_LABEL[log.action] ?? 'Quét QR',
+            description: QR_SCAN_RESULT_LABEL[log.result]?.label,
+            meta: log.actor?.name,
+        }));
+
+        return [...maintenanceItems, ...transferItems, ...borrowingItems, ...disposalItems, ...qrItems].sort(
             (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
         );
-    }, [asset?.disposalRecords, borrowings, maintenances, transfers]);
+    }, [asset?.disposalRecords, borrowings, canManage, maintenances, qrScanLogResponse, transfers]);
 
     const handleUpdate = async (values: Omit<Asset, 'id' | 'createdAt' | 'updatedAt'>) => {
         await updateMutation.mutateAsync({ id, data: values });
@@ -396,10 +456,20 @@ const AssetDetail: React.FC = () => {
         setIsMaintenanceOpen(false);
     };
 
-    const handleStatusChange = async (value: AssetStatus) => {
-        setStatusDraft(value);
-        await statusMutation.mutateAsync({ nextStatus: value });
-        message.success('Đã cập nhật trạng thái');
+    const handleStatusChange = async () => {
+        if (!statusDraft || statusMutation.isPending) return;
+        setStatusError(undefined);
+        try {
+            await statusMutation.mutateAsync({ nextStatus: statusDraft });
+            message.success('Đã cập nhật trạng thái');
+            setStatusDraft(undefined);
+        } catch (error) {
+            const detail =
+                error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+                    ? error.message
+                    : '';
+            setStatusError(detail || 'Không cập nhật được trạng thái. Kiểm tra kết nối và thử lại.');
+        }
     };
 
     const handleApprove = async (transfer: Transfer) => {
@@ -433,11 +503,14 @@ const AssetDetail: React.FC = () => {
     }
 
     if (!asset) {
+        const error = assetQuery.error;
+        if (assetQuery.isError && !(error && 'status' in error && error.status === 404)) {
+            return <ProfileQueryNotice sources={[{ label: 'hồ sơ máy', query: assetQuery }]} />;
+        }
         return <Empty description='Không tìm thấy máy' className='py-20' />;
     }
 
-    const currentStatus = statusDraft ?? asset.status;
-    const status = STATUS_CFG[currentStatus as AssetStatus] || STATUS_CFG.active;
+    const status = STATUS_CFG[asset.status] ?? { label: 'Chưa xác định', color: 'default' };
     const openTransfer = transfers.find((transfer: Transfer) => ['pending', 'approved'].includes(transfer.status));
     const hasOpenTransfer = asset.hasOpenTransfer || Boolean(openTransfer);
     const returnedToPartner = isReturnedToPartner(asset.status);
@@ -452,7 +525,6 @@ const AssetDetail: React.FC = () => {
             ? `/borrowings/outbound/${activeOutboundBatchId}`
             : '/borrowings'
         : `/borrowings/new?assetId=${asset.id}`;
-    const borrowingActionLabel = loanedOut ? 'Mở lô đang cho mượn' : 'Tạo giao dịch mượn / thuê';
     const disposalRecords = asset.disposalRecords ?? [];
     const latestDisposalRecord = disposalRecords[0];
     const operationDisabledReason = returnedToPartner
@@ -472,339 +544,367 @@ const AssetDetail: React.FC = () => {
               ? 'Máy đang có lệnh điều chuyển chưa hoàn tất'
               : '';
     const ownershipLabel = ASSET_OWNERSHIP_LABEL[asset.ownershipType] || ASSET_OWNERSHIP_LABEL.owned;
-    const latestDisposalItemStatus = latestDisposalRecord
-        ? (DISPOSAL_ITEM_STATUS_LABEL[latestDisposalRecord.status] ?? {
-              label: latestDisposalRecord.status,
-              color: 'default',
-          })
-        : undefined;
-    const latestDisposalBatchStatus = latestDisposalRecord?.batch
-        ? (DISPOSAL_BATCH_STATUS_LABEL[latestDisposalRecord.batch.status] ?? {
-              label: latestDisposalRecord.batch.status,
-              color: 'default',
-          })
-        : undefined;
+
+    const overdueMaintenance = maintenances.filter((item) => item.status === 'overdue');
+    const nextMaintenance = asset.nextMaintenanceDate ? dayjs(asset.nextMaintenanceDate) : undefined;
+    const maintenancePastDue = nextMaintenance?.isValid() && nextMaintenance.isBefore(dayjs(), 'day');
+    const canChangeStatus = canUpdateStatus && !loanedOut && !inDisposalFlow;
+    const statusOptions = Object.entries(STATUS_CFG)
+        .filter(
+            ([value]) =>
+                ![AssetStatus.LOANED_OUT, AssetStatus.PENDING_DISPOSAL, AssetStatus.DISPOSED].includes(
+                    value as AssetStatus
+                ) &&
+                (!isReturnedToPartner(value as AssetStatus) || returnedToPartner)
+        )
+        .map(([value, config]) => ({ value: value as AssetStatus, label: config.label }));
+
+    const actionItems: MenuProps['items'] = [
+        ...(canCreateMaintenance
+            ? [
+                  {
+                      key: 'maintenance',
+                      icon: <ToolOutlined />,
+                      label: 'Tạo phiếu bảo trì',
+                      disabled: Boolean(operationDisabledReason),
+                      title: operationDisabledReason,
+                  },
+              ]
+            : []),
+        ...(canTransfer
+            ? [
+                  {
+                      key: 'transfer',
+                      icon: <SwapOutlined />,
+                      label: 'Tạo lệnh điều chuyển',
+                      disabled: Boolean(transferDisabledReason),
+                      title: transferDisabledReason,
+                  },
+              ]
+            : []),
+        ...(canBorrow
+            ? [
+                  {
+                      key: 'borrowing',
+                      icon: <RollbackOutlined />,
+                      label: loanedOut ? 'Mở lô cho mượn' : 'Tạo giao dịch mượn / thuê',
+                      disabled: !loanedOut && Boolean(operationDisabledReason),
+                      title: loanedOut ? undefined : operationDisabledReason,
+                  },
+              ]
+            : []),
+        ...(canChangeStatus ? [{ key: 'status', label: 'Cập nhật trạng thái' }] : []),
+    ];
+
+    const lastSeen = asset.lastSeen;
+    const locationMismatch = asset.locationMismatch;
+    const lastSeenPlant = locationMismatch?.actualPlantName || lastSeen?.plantName;
+    const lastSeenAt = locationMismatch?.scannedAt || lastSeen?.scannedAt;
+    const hasCoordinates = typeof lastSeen?.lat === 'number' && typeof lastSeen.lng === 'number';
+    const hasActiveWork = hasOpenTransfer || loanedOut || overdueMaintenance.length > 0 || inDisposalFlow;
+    const canOpenDisposalBatch = Boolean(latestDisposalRecord?.batchId && canManage);
+    const historyOptions = HISTORY_FILTERS.filter(({ value }) => value !== 'qr-scan' || canViewQrLog);
+    const selectedHistory =
+        historyFilter === 'all' ? historyItems : historyItems.filter((item) => item.kind === historyFilter);
+    const activitySources = [
+        { kind: 'maintenance', label: 'bảo trì', query: maintenanceQuery },
+        { kind: 'transfer', label: 'điều chuyển', query: transferQuery },
+        { kind: 'borrowing', label: 'mượn / trả', query: borrowingQuery },
+        ...(canViewQrLog ? [{ kind: 'qr-scan', label: 'lượt quét QR', query: qrQuery }] : []),
+    ];
+    const historySources = activitySources.filter(({ kind }) => historyFilter === 'all' || historyFilter === kind);
+    const sourcesReady = (sources: typeof activitySources) =>
+        sources.every(({ query }) => !query.isLoading && !query.isError);
+    const tabLabel = (label: string, query: ProfileQuery, count: number) =>
+        query.isLoading || query.isError ? label : `${label} (${count})`;
 
     const overviewContent = (
-        <div className='grid grid-cols-1 gap-6 xl:grid-cols-3'>
-            <div className='flex flex-col gap-6 xl:col-span-2'>
-                <Card variant='outlined' title='Thông tin máy' extra={<Tag color={status.color}>{status.label}</Tag>}>
-                    <Descriptions
-                        layout='vertical'
-                        bordered
-                        size='small'
-                        column={{ xs: 1, sm: 2, md: 3 }}
-                        items={[
-                            { key: 'name', label: 'Tên máy', children: asset.name },
-                            { key: 'machineCode', label: 'Mã máy', children: <Text code>{asset.machineCode}</Text> },
-                            { key: 'serial', label: 'Serial', children: asset.serial || '-' },
-                            { key: 'type', label: 'Loại máy', children: asset.type || '-' },
-                            { key: 'model', label: 'Model', children: asset.model || '-' },
-                            { key: 'brand', label: 'Nhãn hiệu', children: asset.brand?.name || '-' },
-                            { key: 'plant', label: 'Cơ sở', children: asset.plant?.name || '-' },
-                            { key: 'area', label: 'Khu vực', children: renderArea(asset.area) },
-                            {
-                                key: 'status',
-                                label: 'Trạng thái',
-                                children: <Tag color={status.color}>{status.label}</Tag>,
-                            },
-                            { key: 'ownershipType', label: 'Nguồn gốc máy', children: ownershipLabel },
-                            { key: 'purchaseDate', label: 'Ngày mua', children: formatDate(asset.purchaseDate) },
-                            { key: 'purchasePrice', label: 'Giá trị', children: formatMoney(asset.purchasePrice) },
-                            { key: 'createdAt', label: 'Ngày nhập hệ thống', children: formatDate(asset.createdAt) },
-                            { key: 'note', label: 'Ghi chú', span: 3, children: asset.note || '-' },
-                            ...(asset.verificationImages?.length
-                                ? [
-                                      {
-                                          key: 'verificationImages',
-                                          label: 'Ảnh xác thực (nhận diện khi mất tem)',
-                                          span: 3,
-                                          children: (
-                                              <div className='flex flex-wrap gap-2'>
-                                                  <Image.PreviewGroup>
-                                                      {asset.verificationImages.map((url) => (
-                                                          <Image
-                                                              key={url}
-                                                              src={url}
-                                                              width={72}
-                                                              height={72}
-                                                              style={{ objectFit: 'cover', borderRadius: 10 }}
-                                                              alt='Ảnh xác thực máy'
-                                                          />
-                                                      ))}
-                                                  </Image.PreviewGroup>
-                                              </div>
-                                          ),
-                                      },
-                                  ]
-                                : []),
-                        ]}
-                    />
-                </Card>
-
-                {latestDisposalRecord ? (
-                    <Card
-                        variant='outlined'
-                        className='asset-detail-disposal-card'
-                        title={
-                            <span className='inline-flex items-center gap-2'>
-                                <FileDoneOutlined />
-                                Hồ sơ thanh lý
-                            </span>
-                        }
-                        extra={
-                            <div className='flex flex-wrap justify-end gap-2'>
-                                {latestDisposalBatchStatus ? (
-                                    <Tag color={latestDisposalBatchStatus.color}>{latestDisposalBatchStatus.label}</Tag>
-                                ) : null}
-                                {latestDisposalItemStatus ? (
-                                    <Tag color={latestDisposalItemStatus.color}>{latestDisposalItemStatus.label}</Tag>
-                                ) : null}
-                            </div>
-                        }
-                    >
-                        <Descriptions
-                            layout='vertical'
-                            bordered
-                            size='small'
-                            column={{ xs: 1, sm: 2, md: 3 }}
-                            items={[
-                                {
-                                    key: 'batch',
-                                    label: 'Đợt thanh lý',
-                                    children: latestDisposalRecord.batch?.code || latestDisposalRecord.batchId,
-                                },
-                                {
-                                    key: 'source',
-                                    label: 'Nguồn ghi nhận',
-                                    children:
-                                        DISPOSAL_SOURCE_LABEL[latestDisposalRecord.sourceType] ||
-                                        latestDisposalRecord.sourceType,
-                                },
-                                {
-                                    key: 'condition',
-                                    label: 'Tình trạng rà soát',
-                                    children:
-                                        DISPOSAL_CONDITION_LABEL[latestDisposalRecord.condition || 'unknown'] || '-',
-                                },
-                                {
-                                    key: 'action',
-                                    label: 'Đề xuất xử lý',
-                                    children:
-                                        DISPOSAL_ACTION_LABEL[latestDisposalRecord.suggestedAction || 'unknown'] || '-',
-                                },
-                                {
-                                    key: 'estimatedValue',
-                                    label: 'Giá ước tính',
-                                    children: formatMoney(latestDisposalRecord.estimatedValue),
-                                },
-                                {
-                                    key: 'finalValue',
-                                    label: 'Giá chốt',
-                                    children: formatMoney(latestDisposalRecord.finalValue),
-                                },
-                                {
-                                    key: 'checkedAt',
-                                    label: 'Ngày rà soát',
-                                    children: formatDateTime(latestDisposalRecord.checkedAt),
-                                },
-                                {
-                                    key: 'disposedAt',
-                                    label: 'Ngày thanh lý',
-                                    children: formatDateTime(
-                                        latestDisposalRecord.disposedAt || latestDisposalRecord.batch?.completedAt
-                                    ),
-                                },
-                                {
-                                    key: 'checkedBy',
-                                    label: 'Người rà soát',
-                                    children: latestDisposalRecord.checkedByName || '-',
-                                },
-                                {
-                                    key: 'qr',
-                                    label: 'Tem QR',
-                                    children: latestDisposalRecord.publicId ? (
-                                        <Tag icon={<QrcodeOutlined />} className='!m-0 font-mono'>
-                                            {latestDisposalRecord.publicId}
-                                        </Tag>
-                                    ) : (
-                                        '-'
-                                    ),
-                                },
-                                {
-                                    key: 'reason',
-                                    label: 'Lý do / ghi nhận',
-                                    span: 2,
-                                    children: latestDisposalRecord.reason || latestDisposalRecord.batch?.reason || '-',
-                                },
-                                {
-                                    key: 'note',
-                                    label: 'Ghi chú',
-                                    span: 3,
-                                    children: latestDisposalRecord.note || latestDisposalRecord.batch?.note || '-',
-                                },
-                            ]}
-                        />
-                    </Card>
-                ) : null}
-
-                <Card variant='outlined' title='Thông số kỹ thuật'>
-                    {asset.specifications && Object.keys(asset.specifications).length > 0 ? (
-                        <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'>
-                            {Object.entries(asset.specifications).map(([key, value]) => (
-                                <div key={key} className='rounded-xl border border-slate-200 bg-slate-50 p-4'>
-                                    <Text type='secondary' className='text-xs font-semibold tracking-wide uppercase'>
-                                        {key}
-                                    </Text>
-                                    <div className='mt-2 font-bold text-slate-900'>{String(value)}</div>
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description='Chưa có thông số kỹ thuật' />
-                    )}
-                </Card>
-            </div>
-
-            <div className='flex flex-col gap-4'>
-                <MetricCard
-                    title='Cơ sở quản lý'
-                    value={
+        <div className='asset-profile-overview'>
+            <section className='asset-profile-identification' aria-labelledby='asset-identification-title'>
+                <div className='asset-profile-identity'>
+                    <h2 id='asset-identification-title'>Nhận diện máy</h2>
+                    <dl className='asset-profile-facts'>
                         <div>
-                            <div>{asset.plant?.name || '-'}</div>
-                            <Text type='secondary' className='text-sm'>
-                                {renderArea(asset.area)}
-                            </Text>
+                            <dt>Serial</dt>
+                            <dd className='font-mono'>{asset.serial || 'Chưa ghi nhận'}</dd>
                         </div>
-                    }
-                    icon={<EnvironmentOutlined />}
+                        <div>
+                            <dt>Model</dt>
+                            <dd>{asset.model || 'Chưa ghi nhận'}</dd>
+                        </div>
+                        <div>
+                            <dt>Nhãn hiệu</dt>
+                            <dd>{asset.brand?.name || 'Chưa ghi nhận'}</dd>
+                        </div>
+                        <div>
+                            <dt>Loại máy</dt>
+                            <dd>{asset.type || 'Chưa ghi nhận'}</dd>
+                        </div>
+                        <div>
+                            <dt>Nguồn gốc</dt>
+                            <dd>{ownershipLabel}</dd>
+                        </div>
+                        <div>
+                            <dt>Định danh QR</dt>
+                            <dd>
+                                {asset.publicId ? (
+                                    <span className='inline-flex min-w-0 items-center gap-1.5'>
+                                        <QrCode size={16} className='shrink-0' aria-hidden='true' />
+                                        <span className='font-mono [overflow-wrap:anywhere]'>{asset.publicId}</span>
+                                    </span>
+                                ) : (
+                                    'Chưa có mã QR'
+                                )}
+                            </dd>
+                        </div>
+                    </dl>
+                </div>
+                <AssetPhotoGallery
+                    key={asset.id}
+                    asset={asset}
+                    onAddPhoto={canEdit ? () => setIsFormOpen(true) : undefined}
                 />
-                {asset.locationMismatch ? (
-                    <Alert
-                        type='warning'
-                        showIcon
-                        className='rounded-2xl'
-                        message='Máy đang lệch vị trí so với hệ thống'
-                        description={
-                            <div className='space-y-1 text-sm'>
+            </section>
+
+            {(hasActiveWork || !sourcesReady(activitySources.filter(({ kind }) => kind !== 'qr-scan'))) && (
+                <section className='asset-profile-section' aria-labelledby='asset-active-work-title'>
+                    <h2 id='asset-active-work-title'>Việc đang diễn ra</h2>
+                    <ProfileQueryNotice sources={activitySources.filter(({ kind }) => kind !== 'qr-scan')} />
+                    <div className='asset-profile-rows'>
+                        {hasOpenTransfer && (
+                            <div className='asset-profile-row'>
                                 <div>
-                                    GPS lần quét gần nhất cho thấy máy đang ở{' '}
-                                    <b>{asset.locationMismatch.actualPlantName || 'cơ sở khác'}</b>, nhưng hệ thống ghi{' '}
-                                    <b>{asset.locationMismatch.officialPlantName || asset.plant?.name || '—'}</b>.
+                                    <h3>Điều chuyển chưa hoàn tất</h3>
+                                    <p>
+                                        {openTransfer
+                                            ? `${openTransfer.fromPlant?.name || 'Cơ sở đi'} → ${openTransfer.toPlant?.name || 'Cơ sở đến'}`
+                                            : 'Máy có lệnh điều chuyển đang mở.'}
+                                    </p>
                                 </div>
-                                {typeof asset.locationMismatch.distanceM === 'number' ? (
-                                    <div className='text-xs text-slate-500'>
-                                        Cách cơ sở thực tế ~{asset.locationMismatch.distanceM}m ·{' '}
-                                        {formatRelativeVi(asset.locationMismatch.scannedAt)}
-                                    </div>
-                                ) : null}
-                                {canManage ? (
-                                    <Button
-                                        size='small'
-                                        type='primary'
-                                        icon={<SwapOutlined />}
-                                        className='mt-1'
-                                        onClick={() => setIsTransferOpen(true)}
-                                    >
-                                        Tạo lệnh điều chuyển
-                                    </Button>
-                                ) : null}
+                                <div className='asset-profile-row-actions'>
+                                    {openTransfer && (
+                                        <Tag color='gold'>
+                                            {openTransfer.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}
+                                        </Tag>
+                                    )}
+                                    {openTransfer ? (
+                                        <Link to={`/transfers/${openTransfer.id}`}>Mở lệnh</Link>
+                                    ) : (
+                                        <Button type='link' onClick={() => openTab('transfer')}>
+                                            Xem điều chuyển
+                                        </Button>
+                                    )}
+                                </div>
                             </div>
-                        }
-                    />
-                ) : null}
-                <MetricCard
-                    title='Vị trí gần nhất (theo lần quét QR)'
-                    value={
-                        asset.lastSeen?.plantName || asset.lastSeen?.scannedAt ? (
-                            <div className='space-y-0.5'>
-                                <div>{asset.lastSeen.plantName || '—'}</div>
-                                <Text type='secondary' className='block text-sm'>
-                                    {formatRelativeVi(asset.lastSeen.scannedAt)}
-                                    {asset.lastSeen.scannedByName ? ` · ${asset.lastSeen.scannedByName}` : ''}
-                                </Text>
-                                <Text type='secondary' className='block text-xs'>
-                                    {typeof asset.lastSeen.distanceM === 'number'
-                                        ? `Cách cơ sở ~${asset.lastSeen.distanceM}m`
-                                        : ''}
-                                    {typeof asset.lastSeen.accuracy === 'number'
-                                        ? ` · sai số GPS ±${asset.lastSeen.accuracy}m`
-                                        : ''}
-                                </Text>
-                                {typeof asset.lastSeen.lat === 'number' && typeof asset.lastSeen.lng === 'number' ? (
+                        )}
+                        {loanedOut && (
+                            <div className='asset-profile-row'>
+                                <div>
+                                    <h3>Đang cho đối tác mượn</h3>
+                                    <p>
+                                        {activeOutboundBorrowing?.partnerName ||
+                                            activeOutboundBorrowing?.borrowerName ||
+                                            'Nhận lại máy qua lô cho mượn để khôi phục trạng thái và vị trí.'}
+                                    </p>
+                                </div>
+                                {activeOutboundBatchId && canBorrow ? (
+                                    <Link to={borrowingActionPath}>Mở lô cho mượn</Link>
+                                ) : (
+                                    <Button type='link' onClick={() => openTab('borrowing')}>
+                                        Xem giao dịch
+                                    </Button>
+                                )}
+                            </div>
+                        )}
+                        {overdueMaintenance.length > 0 && (
+                            <div className='asset-profile-row'>
+                                <div>
+                                    <h3>{overdueMaintenance.length} phiếu bảo trì quá hạn</h3>
+                                    <p>{overdueMaintenance[0].description}</p>
+                                </div>
+                                <div className='asset-profile-row-actions'>
+                                    <Tag color='red'>Quá hạn</Tag>
+                                    {overdueMaintenance.length === 1 ? (
+                                        <Link
+                                            to={`/maintenances?maintenance=${encodeURIComponent(overdueMaintenance[0].id)}`}
+                                        >
+                                            Mở phiếu
+                                        </Link>
+                                    ) : (
+                                        <Button type='link' onClick={() => openTab('maintenance')}>
+                                            Xem bảo trì
+                                        </Button>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                        {inDisposalFlow && (
+                            <div className='asset-profile-row'>
+                                <div>
+                                    <h3>{status.label}</h3>
+                                    <p>{latestDisposalRecord?.reason || latestDisposalRecord?.batch?.reason}</p>
+                                </div>
+                                <div className='asset-profile-row-actions'>
+                                    {latestDisposalRecord?.batch?.code && <Tag>{latestDisposalRecord.batch.code}</Tag>}
+                                    {canOpenDisposalBatch ? (
+                                        <Link to={`/assets/disposals/${latestDisposalRecord?.batchId}`}>Mở hồ sơ</Link>
+                                    ) : (
+                                        <Button type='link' onClick={() => openTab('disposal')}>
+                                            Xem thanh lý
+                                        </Button>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </section>
+            )}
+
+            <div className='asset-profile-columns'>
+                <section className='asset-profile-section' aria-labelledby='asset-location-title'>
+                    <h2 id='asset-location-title'>Vị trí và kiểm kê</h2>
+                    {locationMismatch && (
+                        <Alert
+                            showIcon
+                            type='warning'
+                            title='Lần quét gần nhất ghi nhận máy ở cơ sở khác'
+                            className='mb-3'
+                        />
+                    )}
+                    <dl className='asset-profile-facts asset-profile-facts-single'>
+                        <div>
+                            <dt>Vị trí quản lý</dt>
+                            <dd>
+                                {asset.plant?.name || locationMismatch?.officialPlantName || 'Chưa ghi nhận'}
+                                <br />
+                                {renderArea(asset.area)}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Vị trí ghi nhận lần cuối</dt>
+                            <dd>
+                                {lastSeenPlant || (lastSeenAt ? 'Chưa xác định cơ sở' : 'Chưa có ghi nhận GPS')}
+                                {lastSeenAt && (
+                                    <p className='mt-1 text-xs font-normal text-slate-600'>
+                                        GPS khi quét QR · {formatDateTime(lastSeenAt)}
+                                        {lastSeen?.scannedByName ? ` · ${lastSeen.scannedByName}` : ''}
+                                    </p>
+                                )}
+                                {typeof lastSeen?.accuracy === 'number' && (
+                                    <p className='mt-1 text-xs font-normal text-slate-600'>
+                                        Sai số GPS ±{lastSeen.accuracy} m
+                                    </p>
+                                )}
+                                {hasCoordinates && (
                                     <a
-                                        href={`https://www.google.com/maps?q=${asset.lastSeen.lat},${asset.lastSeen.lng}`}
+                                        className='mt-2 inline-flex items-center gap-1.5 text-sm'
+                                        href={`https://www.google.com/maps?q=${lastSeen.lat},${lastSeen.lng}`}
                                         target='_blank'
                                         rel='noreferrer'
-                                        className='text-xs text-blue-600'
                                     >
-                                        Xem trên bản đồ
+                                        <MapPin size={15} aria-hidden='true' /> Xem bản đồ
                                     </a>
-                                ) : null}
-                            </div>
-                        ) : (
-                            <Text type='secondary' className='text-sm'>
-                                Chưa có dữ liệu — sẽ tự cập nhật khi quét QR có bật định vị
-                            </Text>
-                        )
-                    }
-                    icon={<AimOutlined />}
-                />
-                <MetricCard
-                    title='Bảo trì'
-                    value={
-                        <div>
-                            <div>{maintenances.length} lần</div>
-                            <Text type='secondary' className='text-sm'>
-                                Kế tiếp: {formatDate(asset.nextMaintenanceDate)}
-                            </Text>
+                                )}
+                            </dd>
                         </div>
-                    }
-                    icon={<CalendarOutlined />}
-                />
-                <MetricCard title='Giá trị' value={formatMoney(asset.purchasePrice)} icon={<WalletOutlined />} />
-                <Card variant='outlined' title='Thao tác nhanh'>
-                    <div className='flex flex-col gap-2'>
-                        <Tooltip title={transferDisabledReason}>
-                            <Button
-                                block
-                                icon={<SwapOutlined />}
-                                disabled={Boolean(transferDisabledReason)}
-                                onClick={() => setIsTransferOpen(true)}
-                            >
-                                Tạo lệnh điều chuyển
-                            </Button>
-                        </Tooltip>
-                        {canManage ? (
-                            <Tooltip title={loanedOut ? undefined : operationDisabledReason}>
-                                <Button
-                                    block
-                                    icon={<RollbackOutlined />}
-                                    disabled={!loanedOut && Boolean(operationDisabledReason)}
-                                    onClick={() => navigate(borrowingActionPath)}
-                                >
-                                    {borrowingActionLabel}
-                                </Button>
-                            </Tooltip>
-                        ) : null}
-                        <Tooltip title={operationDisabledReason}>
-                            <Button
-                                block
-                                icon={<ToolOutlined />}
-                                disabled={Boolean(operationDisabledReason)}
-                                onClick={() => setIsMaintenanceOpen(true)}
-                            >
-                                Tạo phiếu bảo trì
-                            </Button>
-                        </Tooltip>
-                        {canManage ? (
-                            <Button block type='primary' icon={<EditOutlined />} onClick={() => setIsFormOpen(true)}>
-                                Chỉnh sửa thông tin
-                            </Button>
-                        ) : null}
-                    </div>
-                </Card>
+                    </dl>
+                    {locationMismatch && canTransfer && (
+                        <Button
+                            className='mt-3'
+                            size='small'
+                            disabled={Boolean(transferDisabledReason)}
+                            title={transferDisabledReason}
+                            onClick={() => setIsTransferOpen(true)}
+                        >
+                            Tạo lệnh điều chuyển
+                        </Button>
+                    )}
+                </section>
+                <section className='asset-profile-section' aria-labelledby='asset-record-title'>
+                    <h2 id='asset-record-title'>Thông tin hồ sơ</h2>
+                    <dl className='asset-profile-facts'>
+                        <div>
+                            <dt>Bảo trì kế tiếp</dt>
+                            <dd>
+                                {maintenancePastDue ? (
+                                    <Tag color='red'>{formatDate(asset.nextMaintenanceDate)} · Đã qua lịch</Tag>
+                                ) : (
+                                    formatDate(asset.nextMaintenanceDate)
+                                )}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Ngày mua</dt>
+                            <dd>{formatDate(asset.purchaseDate)}</dd>
+                        </div>
+                        <div>
+                            <dt>Giá trị</dt>
+                            <dd>{formatMoney(asset.purchasePrice)}</dd>
+                        </div>
+                        <div>
+                            <dt>Ngày nhập hệ thống</dt>
+                            <dd>{formatDate(asset.createdAt)}</dd>
+                        </div>
+                        {asset.note && (
+                            <div className='col-span-full'>
+                                <dt>Ghi chú</dt>
+                                <dd className='whitespace-pre-wrap'>{asset.note}</dd>
+                            </div>
+                        )}
+                    </dl>
+                </section>
             </div>
+
+            <section className='asset-profile-section' aria-labelledby='asset-recent-title'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                    <h2 id='asset-recent-title'>Hoạt động gần đây</h2>
+                    {historyItems.length > 0 && (
+                        <Button
+                            type='link'
+                            onClick={() => {
+                                setHistoryFilter('all');
+                                openTab('history');
+                            }}
+                        >
+                            Xem lịch sử
+                        </Button>
+                    )}
+                </div>
+                {historyItems.length ? (
+                    <ul className='asset-profile-rows m-0 list-none p-0'>
+                        {historyItems.slice(0, 3).map((item) => (
+                            <li className='asset-profile-row' key={item.key}>
+                                <div>
+                                    <h3>{item.href ? <Link to={item.href}>{item.title}</Link> : item.title}</h3>
+                                    {item.description && <p>{item.description}</p>}
+                                </div>
+                                <time dateTime={item.date} className='text-xs text-slate-600'>
+                                    {formatDate(item.date)}
+                                </time>
+                            </li>
+                        ))}
+                    </ul>
+                ) : sourcesReady(activitySources) ? (
+                    <p className='mb-0 text-sm text-slate-600'>Chưa có hoạt động được ghi nhận.</p>
+                ) : null}
+                <ProfileQueryNotice sources={activitySources.filter(({ kind }) => kind === 'qr-scan')} />
+            </section>
+
+            <section className='asset-profile-section' aria-labelledby='asset-specs-title'>
+                <h2 id='asset-specs-title'>Thông số kỹ thuật</h2>
+                {asset.specifications && Object.keys(asset.specifications).length ? (
+                    <dl className='asset-profile-facts asset-profile-specs'>
+                        {Object.entries(asset.specifications).map(([key, value]) => (
+                            <div key={key}>
+                                <dt>{key}</dt>
+                                <dd>{String(value)}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                ) : (
+                    <p className='mb-0 text-sm text-slate-600'>Chưa có thông số kỹ thuật.</p>
+                )}
+            </section>
         </div>
     );
 
@@ -1041,261 +1141,244 @@ const AssetDetail: React.FC = () => {
     );
 
     const historyContent = (
-        <Card variant='outlined' title='Lịch sử hoạt động'>
-            {historyItems.length ? (
+        <section className='asset-profile-section' aria-labelledby='asset-history-title'>
+            <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
+                <h2 id='asset-history-title'>Lịch sử hoạt động</h2>
+                <Select<HistoryFilter>
+                    aria-label='Lọc lịch sử hoạt động'
+                    virtual={false}
+                    value={historyFilter}
+                    onChange={setHistoryFilter}
+                    options={historyOptions.map((option) => ({ ...option }))}
+                    className='w-48 max-w-full'
+                />
+            </div>
+            <ProfileQueryNotice sources={historySources} />
+            {selectedHistory.length ? (
                 <Timeline
-                    items={historyItems.map((item) => ({
+                    items={selectedHistory.map((item) => ({
                         key: item.key,
                         color: item.color,
                         children: (
-                            <div className='pb-3'>
-                                <Text type='secondary' className='text-xs font-semibold'>
-                                    {formatDate(item.date)}
+                            <div className='min-w-0 pb-2 [overflow-wrap:anywhere]'>
+                                <Text type='secondary' className='text-xs'>
+                                    {formatDateTime(item.date)}
                                 </Text>
-                                <div className='mt-1 font-bold text-slate-900'>{item.title}</div>
-                                {item.description ? (
-                                    <div className='text-sm text-slate-600'>{item.description}</div>
-                                ) : null}
-                                {item.meta ? <Tag className='mt-2'>{item.meta}</Tag> : null}
+                                <div className='mt-1 font-semibold text-slate-900'>
+                                    {item.href ? (
+                                        <Link to={item.href}>
+                                            {item.title}{' '}
+                                            <ChevronRight size={14} className='inline' aria-hidden='true' />
+                                        </Link>
+                                    ) : (
+                                        item.title
+                                    )}
+                                </div>
+                                {item.description && <div className='text-sm text-slate-600'>{item.description}</div>}
+                                {item.meta && <div className='mt-1 text-xs text-slate-600'>{item.meta}</div>}
                             </div>
                         ),
                     }))}
                 />
-            ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description='Chưa có lịch sử' />
-            )}
-        </Card>
+            ) : sourcesReady(historySources) ? (
+                <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={historyFilter === 'all' ? 'Chưa có lịch sử' : 'Chưa có hoạt động thuộc nhóm này'}
+                />
+            ) : null}
+        </section>
     );
 
     return (
         <div className='asset-detail-page flex w-full max-w-full flex-col gap-6 overflow-hidden'>
-            <Card variant='outlined' className='asset-detail-header-card'>
-                <div className='flex flex-col gap-5'>
-                    <div className='asset-detail-header flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-start'>
-                        <div className='asset-detail-header__info flex min-w-0 flex-col gap-3'>
-                            <AppBreadcrumb />
-                            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/assets')} className='w-fit'>
-                                Quay lại danh sách máy
-                            </Button>
-                            <div className='asset-detail-tags flex flex-wrap items-center gap-3'>
-                                <Title level={3} className='!mb-0'>
-                                    {asset.name}
-                                </Title>
-                                <Tag color='blue' className='font-mono text-sm'>
-                                    {asset.machineCode}
-                                </Tag>
-                                <Tag color={status.color}>{status.label}</Tag>
-                                {hasOpenTransfer ? (
-                                    <Tag icon={<SwapOutlined />} color='gold'>
-                                        Đang điều chuyển
-                                    </Tag>
-                                ) : null}
-                                <Tag>{ownershipLabel}</Tag>
-                            </div>
-                            <div className='asset-detail-meta flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-500'>
-                                <span>
-                                    Serial: <strong className='text-slate-800'>{asset.serial || '-'}</strong>
-                                </span>
-                                <span>
-                                    Model: <strong className='text-slate-800'>{asset.model || '-'}</strong>
-                                </span>
-                                <span>
-                                    Cơ sở: <strong className='text-slate-800'>{asset.plant?.name || '-'}</strong>
-                                </span>
-                            </div>
-                        </div>
-
-                        <div className='asset-detail-actions flex flex-wrap items-center gap-2'>
-                            <Tooltip title={transferDisabledReason}>
-                                <Button
-                                    className='asset-detail-action-button'
-                                    icon={<SwapOutlined />}
-                                    disabled={Boolean(transferDisabledReason)}
-                                    onClick={() => setIsTransferOpen(true)}
-                                >
-                                    Điều chuyển
-                                </Button>
-                            </Tooltip>
-                            {canManage ? (
-                                <Tooltip title={loanedOut ? undefined : operationDisabledReason}>
-                                    <Button
-                                        className='asset-detail-action-button'
-                                        icon={<RollbackOutlined />}
-                                        disabled={!loanedOut && Boolean(operationDisabledReason)}
-                                        onClick={() => navigate(borrowingActionPath)}
-                                    >
-                                        {loanedOut ? 'Mở lô cho mượn' : 'Tạo giao dịch'}
-                                    </Button>
-                                </Tooltip>
-                            ) : null}
-                            <Tooltip title={operationDisabledReason}>
-                                <Button
-                                    className='asset-detail-action-button'
-                                    icon={<ToolOutlined />}
-                                    disabled={Boolean(operationDisabledReason)}
-                                    onClick={() => setIsMaintenanceOpen(true)}
-                                >
-                                    Bảo trì
-                                </Button>
-                            </Tooltip>
-                            {canManage ? (
-                                <Button
-                                    type='primary'
-                                    className='asset-detail-action-button'
-                                    icon={<EditOutlined />}
-                                    onClick={() => setIsFormOpen(true)}
-                                >
-                                    Chỉnh sửa
-                                </Button>
-                            ) : null}
-                        </div>
+            <header className='asset-profile-header'>
+                <div className='asset-profile-nav'>
+                    <Button type='text' icon={<ArrowLeftOutlined />} onClick={() => navigate('/assets')}>
+                        Danh sách máy
+                    </Button>
+                    <div className='hidden sm:block'>
+                        <AppBreadcrumb />
                     </div>
-
-                    {canUpdateStatus && loanedOut ? (
-                        <div className='asset-detail-status-panel rounded-2xl border border-cyan-200 bg-cyan-50 p-4'>
-                            <div className='mb-1 flex items-center gap-2 font-bold text-cyan-900'>
-                                <HistoryOutlined />
-                                Máy đang được cho đối tác mượn
-                            </div>
-                            <Text className='text-sm !text-cyan-800'>
-                                Trạng thái và vị trí được quản lý theo lô bàn giao. Nhận lại máy trong module Mượn / trả
-                                để khôi phục đúng dữ liệu trước khi bàn giao.
-                            </Text>
-                        </div>
-                    ) : canUpdateStatus && !inDisposalFlow ? (
-                        <div className='asset-detail-status-panel rounded-2xl border border-slate-200 bg-slate-50 p-4'>
-                            <div className='mb-3 flex items-center gap-2'>
-                                <ToolOutlined className='text-slate-500' />
-                                <Text strong>Cập nhật trạng thái nhanh</Text>
-                            </div>
-                            <Segmented<AssetStatus>
-                                value={currentStatus}
-                                size='small'
-                                shape='round'
-                                options={Object.entries(STATUS_CFG)
-                                    .filter(
-                                        ([value]) =>
-                                            value !== AssetStatus.LOANED_OUT &&
-                                            (!isReturnedToPartner(value as AssetStatus) || returnedToPartner)
-                                    )
-                                    .map(([value, config]) => ({
-                                        value: value as AssetStatus,
-                                        label: config.label,
-                                    }))}
-                                onChange={handleStatusChange}
-                            />
-                        </div>
-                    ) : canUpdateStatus && inDisposalFlow ? (
-                        <div className='asset-detail-status-panel asset-detail-status-panel--locked rounded-2xl border border-orange-200 bg-orange-50 p-4'>
-                            <div className='mb-1 flex items-center gap-2 font-bold text-orange-800'>
-                                <DeleteOutlined />
-                                Máy đang được quản lý theo hồ sơ thanh lý
-                            </div>
-                            <Text className='text-sm !text-orange-700'>
-                                Không cập nhật trạng thái nhanh tại đây. Nếu cần giữ lại hoặc hoàn tất thanh lý, xử lý
-                                trong module Thanh lý máy để lịch sử và file xuất không lệch dữ liệu.
-                            </Text>
-                        </div>
-                    ) : null}
                 </div>
-            </Card>
-
-            {inDisposalFlow ? (
-                <Alert
-                    className='asset-detail-lifecycle-alert'
-                    type={asset.status === AssetStatus.DISPOSED ? 'info' : 'warning'}
-                    showIcon
-                    message={
-                        asset.status === AssetStatus.DISPOSED
-                            ? 'Máy đã thanh lý - giữ lại hồ sơ để tra cứu'
-                            : 'Máy đang chuẩn bị thanh lý'
-                    }
-                    description={
-                        latestDisposalRecord ? (
-                            <div className='flex flex-col gap-1 text-sm'>
-                                <span>
-                                    Đợt:{' '}
-                                    <strong>{latestDisposalRecord.batch?.code || latestDisposalRecord.batchId}</strong>
-                                    {latestDisposalRecord.batch?.plant?.name
-                                        ? ` · ${latestDisposalRecord.batch.plant.name}`
-                                        : ''}
-                                </span>
-                                <span>
-                                    Lý do:{' '}
-                                    {latestDisposalRecord.reason || latestDisposalRecord.batch?.reason || 'Chưa ghi rõ'}
-                                </span>
-                            </div>
-                        ) : (
-                            'Máy đang ở trạng thái thanh lý nhưng chưa có hồ sơ thanh lý trả về từ API.'
-                        )
-                    }
-                    action={
-                        latestDisposalRecord?.batchId ? (
-                            <Button
-                                size='small'
-                                onClick={() => navigate(`/assets/disposals/${latestDisposalRecord.batchId}`)}
-                            >
-                                Mở hồ sơ
-                            </Button>
-                        ) : null
-                    }
-                />
-            ) : null}
-
-            <Tabs
-                className='asset-detail-tabs'
-                activeKey={tab}
-                onChange={setTab}
-                destroyOnHidden
-                items={[
-                    { key: 'overview', label: 'Tổng quan', children: overviewContent },
-                    { key: 'maintenance', label: `Bảo trì (${maintenances.length})`, children: maintenanceContent },
-                    {
-                        key: 'transfer',
-                        label: `Điều chuyển (${transfers.length})`,
-                        children: (
-                            <TransferHistorySection
-                                transfers={transfers}
-                                loading={
-                                    createTransferMutation.isPending ||
-                                    approveTransferMutation.isPending ||
-                                    completeTransferMutation.isPending
+                <div className='asset-profile-heading'>
+                    <div className='min-w-0'>
+                        <Title level={3} className='asset-profile-title'>
+                            {asset.name}
+                        </Title>
+                        <div className='asset-profile-meta'>
+                            <Text
+                                code
+                                copyable={
+                                    asset.machineCode
+                                        ? { text: asset.machineCode, tooltips: ['Sao chép mã máy', 'Đã sao chép'] }
+                                        : false
                                 }
-                                approvingTransferId={approvingId}
-                                completingTransferId={completingId}
-                                onCreate={transferDisabledReason ? undefined : () => setIsTransferOpen(true)}
-                                onApprove={canManage ? handleApprove : undefined}
-                                onComplete={canManage ? setHandoverTransfer : undefined}
-                            />
-                        ),
-                    },
-                    { key: 'borrowing', label: `Giao dịch (${borrowings.length})`, children: borrowingContent },
-                    {
-                        key: 'disposal',
-                        label: `Thanh lý (${disposalRecords.length})`,
-                        children: disposalContent,
-                    },
-                    ...(canManage
-                        ? [
-                              {
-                                  key: 'qr-scan',
-                                  label: `QR (${qrScanLogs.length})`,
-                                  children: qrScanContent,
-                              },
-                          ]
-                        : []),
-                    {
-                        key: 'history',
-                        label: (
-                            <span className='inline-flex items-center gap-1.5'>
-                                <HistoryOutlined />
-                                Lịch sử
+                            >
+                                {asset.machineCode || 'Chưa có mã máy'}
+                            </Text>
+                            <Tag color={status.color}>{status.label}</Tag>
+                        </div>
+                        <p className='asset-profile-header-location'>
+                            <MapPin size={16} className='shrink-0' aria-hidden='true' />
+                            <span>
+                                {asset.plant?.name || 'Chưa ghi nhận cơ sở'}
+                                {asset.area ? ` · ${asset.area}` : ''}
                             </span>
-                        ),
-                        children: historyContent,
-                    },
-                ]}
-            />
+                        </p>
+                    </div>
+                    <div className='asset-profile-actions'>
+                        {canEdit && (
+                            <Button type='primary' icon={<EditOutlined />} onClick={() => setIsFormOpen(true)}>
+                                Chỉnh sửa
+                            </Button>
+                        )}
+                        {actionItems.length > 0 && (
+                            <Dropdown
+                                trigger={['click']}
+                                placement='bottomRight'
+                                menu={{
+                                    items: actionItems,
+                                    onClick: ({ key }) => {
+                                        if (key === 'maintenance') setIsMaintenanceOpen(true);
+                                        if (key === 'transfer') setIsTransferOpen(true);
+                                        if (key === 'borrowing') navigate(borrowingActionPath);
+                                        if (key === 'status') {
+                                            setStatusError(undefined);
+                                            setStatusDraft(asset.status);
+                                        }
+                                    },
+                                }}
+                            >
+                                <Button
+                                    aria-label='Thao tác máy'
+                                    title='Thao tác máy'
+                                    icon={<MoreHorizontal size={19} aria-hidden='true' />}
+                                />
+                            </Dropdown>
+                        )}
+                    </div>
+                </div>
+            </header>
+
+            <div ref={tabsStart} className='min-w-0 scroll-mt-20'>
+                <Tabs
+                    className='asset-detail-tabs'
+                    activeKey={tab}
+                    onChange={setTab}
+                    destroyOnHidden
+                    items={[
+                        { key: 'overview', label: 'Tổng quan', children: overviewContent },
+                        {
+                            key: 'maintenance',
+                            label: tabLabel('Bảo trì', maintenanceQuery, maintenances.length),
+                            children: maintenanceQuery.data ? (
+                                maintenanceContent
+                            ) : (
+                                <ProfileQueryNotice
+                                    sources={activitySources.filter(({ kind }) => kind === 'maintenance')}
+                                />
+                            ),
+                        },
+                        {
+                            key: 'transfer',
+                            label: tabLabel('Điều chuyển', transferQuery, transfers.length),
+                            children: transferQuery.data ? (
+                                <TransferHistorySection
+                                    transfers={transfers}
+                                    loading={
+                                        createTransferMutation.isPending ||
+                                        approveTransferMutation.isPending ||
+                                        completeTransferMutation.isPending
+                                    }
+                                    approvingTransferId={approvingId}
+                                    completingTransferId={completingId}
+                                    onView={(transfer) => navigate(`/transfers/${transfer.id}`)}
+                                    onCreate={
+                                        canTransfer && !transferDisabledReason
+                                            ? () => setIsTransferOpen(true)
+                                            : undefined
+                                    }
+                                    onApprove={canManage ? handleApprove : undefined}
+                                    onComplete={canManage ? setHandoverTransfer : undefined}
+                                />
+                            ) : (
+                                <ProfileQueryNotice
+                                    sources={activitySources.filter(({ kind }) => kind === 'transfer')}
+                                />
+                            ),
+                        },
+                        {
+                            key: 'borrowing',
+                            label: tabLabel('Giao dịch', borrowingQuery, borrowings.length),
+                            children: borrowingQuery.data ? (
+                                borrowingContent
+                            ) : (
+                                <ProfileQueryNotice
+                                    sources={activitySources.filter(({ kind }) => kind === 'borrowing')}
+                                />
+                            ),
+                        },
+                        {
+                            key: 'disposal',
+                            label: `Thanh lý (${disposalRecords.length})`,
+                            children: disposalContent,
+                        },
+                        ...(canViewQrLog
+                            ? [
+                                  {
+                                      key: 'qr-scan',
+                                      label: tabLabel('QR', qrQuery, qrScanLogs.length),
+                                      children: qrQuery.data ? (
+                                          qrScanContent
+                                      ) : (
+                                          <ProfileQueryNotice
+                                              sources={activitySources.filter(({ kind }) => kind === 'qr-scan')}
+                                          />
+                                      ),
+                                  },
+                              ]
+                            : []),
+                        {
+                            key: 'history',
+                            label: (
+                                <span className='inline-flex items-center gap-1.5'>
+                                    <HistoryOutlined />
+                                    Lịch sử
+                                </span>
+                            ),
+                            children: historyContent,
+                        },
+                    ]}
+                />
+            </div>
+
+            <Modal
+                title='Cập nhật trạng thái máy'
+                open={canChangeStatus && statusDraft !== undefined}
+                okText='Lưu trạng thái'
+                cancelText='Hủy'
+                confirmLoading={statusMutation.isPending}
+                okButtonProps={{ disabled: statusDraft === asset.status }}
+                mask={{ closable: !statusMutation.isPending }}
+                closable={!statusMutation.isPending}
+                keyboard={!statusMutation.isPending}
+                cancelButtonProps={{ disabled: statusMutation.isPending }}
+                onCancel={() => {
+                    if (!statusMutation.isPending) setStatusDraft(undefined);
+                }}
+                onOk={handleStatusChange}
+            >
+                <Select<AssetStatus>
+                    aria-label='Trạng thái máy'
+                    virtual={false}
+                    className='w-full'
+                    value={statusDraft}
+                    options={statusOptions}
+                    onChange={setStatusDraft}
+                    disabled={statusMutation.isPending}
+                />
+                {statusError && <Alert type='error' showIcon title={statusError} className='mt-3' />}
+            </Modal>
 
             {isFormOpen ? (
                 <LazyBoundary mode='overlay'>
@@ -1351,4 +1434,7 @@ const AssetDetail: React.FC = () => {
     );
 };
 
-export default AssetDetail;
+export default function AssetDetail() {
+    const { id = '' } = useParams();
+    return <AssetDetailProfile key={id} id={id} />;
+}
