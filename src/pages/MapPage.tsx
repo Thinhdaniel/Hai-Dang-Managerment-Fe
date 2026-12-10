@@ -7,26 +7,20 @@ import 'leaflet.markercluster';
 import 'leaflet.markercluster/dist/MarkerCluster.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Empty, Input, Select, Spin, Switch, Tag } from 'antd';
-import {
-    AimOutlined,
-    ApartmentOutlined,
-    AppstoreOutlined,
-    CloseOutlined,
-    EnvironmentOutlined,
-    FilterOutlined,
-    ReloadOutlined,
-    WarningFilled,
-} from '@ant-design/icons';
+import { Button, Drawer, Empty, Grid, Input, Select, Spin, Switch } from 'antd';
+import { AimOutlined, AppstoreOutlined, CloseOutlined, FilterOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useAssetLocations } from '../core/hooks/useDashboardOverview';
 import { plantService } from '../core/services/plant.service';
 import { useAuth } from '../core/contexts/AuthContext';
 import { ASSET_STATUS_COLOR, getAssetStatusColor } from '../core/constants/assetStatusColor';
-import { AssetStatus, type AssetLocationPoint } from '../core/types';
+import { AssetStatus, type AssetLocationPoint, type MapFacilityPoint } from '../core/types';
+import { sortPlantsNaturally } from '../core/utils/plantSort';
 
 const DEFAULT_CENTER: [number, number] = [16.0, 107.8];
 const DEFAULT_ZOOM = 6;
 const STATUS_KEYS = Object.values(AssetStatus);
+const EMPTY_ASSETS: AssetLocationPoint[] = [];
+const EMPTY_FACILITIES: MapFacilityPoint[] = [];
 const CARTO_BASEMAP_KEY = String(import.meta.env.VITE_CARTO_BASEMAP_KEY || '').trim();
 const OSM_BASEMAP = {
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -311,6 +305,18 @@ const FitBounds = ({ points, signal }: { points: [number, number][]; signal: num
     return null;
 };
 
+const MapSize = () => {
+    const map = useMap();
+
+    useEffect(() => {
+        const observer = new ResizeObserver(() => map.invalidateSize({ pan: false }));
+        observer.observe(map.getContainer());
+        return () => observer.disconnect();
+    }, [map]);
+
+    return null;
+};
+
 const buildPopupHtml = (asset: AssetLocationPoint) => {
     const typeMeta = getTypeMeta(asset);
     const statusMeta = getAssetStatusColor(asset.status);
@@ -440,7 +446,16 @@ const ClusterMarkers = ({
 const MapPage: React.FC = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
-    const { data, isLoading, isFetching, refetch, dataUpdatedAt } = useAssetLocations();
+    const { lg } = Grid.useBreakpoint();
+    const [plantFilter, setPlantFilter] = useState<string>();
+    const selectedPlant = plantFilter ?? user?.plantId ?? '';
+    const { data, isLoading, isFetching, isError, refetch, dataUpdatedAt } = useAssetLocations(
+        selectedPlant || undefined
+    );
+    const { data: plants = [], isPending: isPlantsPending } = useQuery({
+        queryKey: ['plants'],
+        queryFn: () => plantService.getAll(),
+    });
     const [useFallbackBasemap, setUseFallbackBasemap] = useState(false);
     const [basemapState, setBasemapState] = useState<BasemapState>('ready');
     const [basemapAttempt, setBasemapAttempt] = useState(0);
@@ -460,15 +475,13 @@ const MapPage: React.FC = () => {
         setUseFallbackBasemap(false);
         setBasemapAttempt((attempt) => attempt + 1);
     };
-    const { data: plants = [] } = useQuery({ queryKey: ['plants'], queryFn: () => plantService.getAll() });
-
-    const [selectedPlant, setSelectedPlant] = useState<string>(user?.plantId ?? '');
     const [statusFilter, setStatusFilter] = useState<AssetStatus[]>([]);
     const [typeFilter, setTypeFilter] = useState<string[]>([]);
     const [typeSearch, setTypeSearch] = useState('');
     const [mismatchOnly, setMismatchOnly] = useState(false);
     const [fitSignal, setFitSignal] = useState(0);
     const [clusterAssets, setClusterAssets] = useState<AssetLocationPoint[]>([]);
+    const [filterOpen, setFilterOpen] = useState(false);
 
     const handleSelect = useCallback(
         (id: string) => {
@@ -478,8 +491,31 @@ const MapPage: React.FC = () => {
         [navigate]
     );
 
-    const assets = data?.assets ?? [];
-    const facilities = data?.facilities ?? [];
+    const assets = data?.assets ?? EMPTY_ASSETS;
+    const facilities = data?.facilities ?? EMPTY_FACILITIES;
+    const scopedFacilities = useMemo(
+        () => (selectedPlant ? facilities.filter((facility) => facility.id === selectedPlant) : facilities),
+        [facilities, selectedPlant]
+    );
+    const userPlant = user?.plant;
+
+    const plantOptions = useMemo(() => {
+        const byId = new Map<string, { id: string; name: string; code: string }>();
+        for (const asset of assets) {
+            if (asset.plantId && asset.plantName) {
+                byId.set(asset.plantId, { id: asset.plantId, name: asset.plantName, code: '' });
+            }
+        }
+        if (userPlant?.id && userPlant.name) byId.set(userPlant.id, userPlant);
+        for (const facility of facilities) byId.set(facility.id, { ...facility, code: facility.code ?? '' });
+        for (const plant of plants) byId.set(plant.id, plant);
+        return sortPlantsNaturally([...byId.values()]).map(({ id, name }) => ({ value: id, label: name }));
+    }, [assets, facilities, plants, userPlant]);
+
+    const selectedPlantName = selectedPlant
+        ? (plantOptions.find(({ value }) => value === selectedPlant)?.label ??
+          (isPlantsPending ? 'Đang tải tên cơ sở' : 'Cơ sở đã chọn'))
+        : 'Tất cả cơ sở';
 
     const typeCountBase = useMemo(
         () =>
@@ -493,398 +529,415 @@ const MapPage: React.FC = () => {
     );
 
     const typeGroups = useMemo(() => buildTypeGroups(typeCountBase), [typeCountBase]);
+    const typeQuery = normalizeText(typeSearch);
+    const visibleTypeGroups = typeGroups.filter(
+        (group) =>
+            !typeQuery || normalizeText(group.meta.label).includes(typeQuery) || typeFilter.includes(group.meta.key)
+    );
 
     const filtered = useMemo(
         () =>
-            assets.filter((asset) => {
-                const typeKey = getTypeMeta(asset).key;
-                return (
-                    (!selectedPlant || asset.plantId === selectedPlant) &&
-                    (statusFilter.length === 0 || statusFilter.includes(asset.status)) &&
-                    (typeFilter.length === 0 || typeFilter.includes(typeKey)) &&
-                    (!mismatchOnly || asset.mismatch)
-                );
-            }),
-        [assets, mismatchOnly, selectedPlant, statusFilter, typeFilter]
+            typeFilter.length
+                ? typeCountBase.filter((asset) => typeFilter.includes(getTypeMeta(asset).key))
+                : typeCountBase,
+        [typeCountBase, typeFilter]
     );
 
     const mismatchCount = useMemo(() => filtered.filter((asset) => asset.mismatch).length, [filtered]);
-    const dominantType = useMemo(() => getDominantType(filtered), [filtered]);
-    const selectedPlantName = selectedPlant ? plants.find((plant) => plant.id === selectedPlant)?.name : 'Tất cả cơ sở';
-    const hasActiveFilter = Boolean(selectedPlant || statusFilter.length || typeFilter.length || mismatchOnly);
+    const dominantGroup = useMemo(() => buildTypeGroups(filtered)[0], [filtered]);
+    const activeFilterCount =
+        Number(Boolean(selectedPlant)) +
+        Number(statusFilter.length > 0) +
+        Number(typeFilter.length > 0) +
+        Number(mismatchOnly);
+    const formatCount = (count: number) => (data ? count.toLocaleString('vi-VN') : '—');
+    const updatedAtLabel = dataUpdatedAt
+        ? `Đồng bộ lúc ${new Date(dataUpdatedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`
+        : null;
 
     const points = useMemo<[number, number][]>(() => {
         const assetPoints = filtered.map((asset) => [asset.lat, asset.lng] as [number, number]);
         if (assetPoints.length === 0)
-            return facilities.map((facility) => [facility.lat, facility.lng] as [number, number]);
+            return scopedFacilities.map((facility) => [facility.lat, facility.lng] as [number, number]);
         return assetPoints;
-    }, [facilities, filtered]);
+    }, [scopedFacilities, filtered]);
 
     const clusterGroups = useMemo(() => buildTypeGroups(clusterAssets), [clusterAssets]);
+    const resetFilters = () => {
+        setPlantFilter('');
+        setStatusFilter([]);
+        setTypeFilter([]);
+        setTypeSearch('');
+        setMismatchOnly(false);
+        setClusterAssets([]);
+    };
+
+    const filterFields = (
+        <div className='machine-map-filter-fields'>
+            <div className='machine-map-field'>
+                <label>Cơ sở</label>
+                <Select
+                    className='machine-map-select'
+                    aria-label='Cơ sở'
+                    labelInValue
+                    value={selectedPlant ? { value: selectedPlant, label: selectedPlantName } : undefined}
+                    placeholder='Tất cả cơ sở'
+                    allowClear
+                    onChange={(value) => {
+                        setPlantFilter(value?.value ?? '');
+                        setTypeFilter([]);
+                        setTypeSearch('');
+                        setClusterAssets([]);
+                    }}
+                    options={plantOptions}
+                />
+            </div>
+
+            <div className='machine-map-field'>
+                <label>
+                    Tên máy
+                    <em className='machine-map-field__hint'>{data ? `${visibleTypeGroups.length} tên` : '—'}</em>
+                </label>
+                <Input
+                    allowClear
+                    size='small'
+                    className='machine-map-type-search'
+                    aria-label='Tìm tên máy'
+                    placeholder='Tìm tên máy…'
+                    value={typeSearch}
+                    onChange={(event) => setTypeSearch(event.target.value)}
+                />
+                <div className='machine-map-type-grid machine-map-type-grid--scroll'>
+                    {data && !visibleTypeGroups.length && (
+                        <span className='machine-map-filter-empty'>Không có tên máy phù hợp</span>
+                    )}
+                    {visibleTypeGroups.map((group) => {
+                        const selected = typeFilter.includes(group.meta.key);
+                        return (
+                            <button
+                                key={group.meta.key}
+                                type='button'
+                                aria-pressed={selected}
+                                className={selected ? 'machine-map-type-chip is-active' : 'machine-map-type-chip'}
+                                style={{ '--type-color': group.meta.color } as CSSProperties}
+                                onClick={() => {
+                                    setTypeFilter((current) =>
+                                        current.includes(group.meta.key)
+                                            ? current.filter((key) => key !== group.meta.key)
+                                            : [...current, group.meta.key]
+                                    );
+                                    setClusterAssets([]);
+                                }}
+                            >
+                                <i aria-hidden='true' />
+                                <span>{group.meta.label}</span>
+                                <b>{group.assets.length}</b>
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+
+            <div className='machine-map-field'>
+                <label>Trạng thái</label>
+                <Select
+                    aria-label='Trạng thái'
+                    mode='multiple'
+                    className='machine-map-select'
+                    value={statusFilter}
+                    placeholder='Tất cả trạng thái'
+                    allowClear
+                    maxTagCount='responsive'
+                    onChange={(value) => {
+                        setStatusFilter(value as AssetStatus[]);
+                        setClusterAssets([]);
+                    }}
+                    options={STATUS_KEYS.map((status) => ({
+                        value: status,
+                        label: ASSET_STATUS_COLOR[status].label,
+                    }))}
+                />
+            </div>
+
+            <div className='machine-map-switch-row'>
+                <div>
+                    <strong>Chỉ máy lệch vị trí</strong>
+                    <span>GPS gần nhất khác cơ sở quản lý</span>
+                </div>
+                <Switch
+                    aria-label='Chỉ máy lệch vị trí'
+                    checked={mismatchOnly}
+                    onChange={(checked) => {
+                        setMismatchOnly(checked);
+                        setClusterAssets([]);
+                    }}
+                />
+            </div>
+
+            <div className='machine-map-legend'>
+                <div className='machine-map-legend__title'>
+                    <AppstoreOutlined /> Quy ước hiển thị
+                </div>
+                <div className='machine-map-legend__row'>
+                    <span className='machine-map-legend__sample machine-map-legend__sample--type' />
+                    Màu marker = tên máy
+                </div>
+                <div className='machine-map-legend__row'>
+                    <span className='machine-map-legend__sample machine-map-legend__sample--status' />
+                    Chấm nhỏ = trạng thái
+                </div>
+                <div className='machine-map-legend__row'>
+                    <span className='machine-map-legend__sample machine-map-legend__sample--danger' />
+                    Viền đỏ = lệch vị trí
+                </div>
+            </div>
+        </div>
+    );
+
+    const summary = (
+        <section className='machine-map-summary' aria-label='Tổng quan định vị máy'>
+            <div className='machine-map-stat'>
+                <span>Đang hiển thị</span>
+                <strong>{formatCount(filtered.length)}</strong>
+                <small>máy có GPS</small>
+            </div>
+            <div className='machine-map-stat'>
+                <span>Nhiều nhất</span>
+                <strong className='machine-map-stat__name'>{dominantGroup?.meta.label ?? '—'}</strong>
+                {dominantGroup && <small>{formatCount(dominantGroup.assets.length)} máy</small>}
+            </div>
+            <button
+                type='button'
+                aria-pressed={mismatchOnly}
+                className={`machine-map-stat machine-map-stat--button${mismatchOnly ? 'is-active' : ''}`}
+                onClick={() => {
+                    setMismatchOnly((value) => !value);
+                    setClusterAssets([]);
+                }}
+            >
+                <span>Lệch vị trí</span>
+                <strong>{formatCount(mismatchCount)}</strong>
+                <small>{mismatchOnly ? 'Đang lọc' : 'Lọc nhanh'}</small>
+            </button>
+            <div className='machine-map-stat'>
+                <span>Chưa có GPS</span>
+                <strong>{formatCount(data?.withoutGps ?? 0)}</strong>
+                <small>Theo cơ sở</small>
+            </div>
+        </section>
+    );
 
     return (
         <div className='machine-map-page'>
             <section className='machine-map-hero'>
-                <div className='machine-map-hero__copy'>
-                    <span className='machine-map-hero__eyebrow'>
-                        <EnvironmentOutlined /> Bản đồ vận hành
-                    </span>
-                    <h1>Bản đồ vị trí máy</h1>
-                    <p>Gom máy theo tên máy, theo dõi điểm quét QR gần nhất và xử lý nhanh các cụm máy cùng vị trí.</p>
-                    <span className='machine-map-live'>
-                        <i />
-                        Cập nhật lúc{' '}
-                        {dataUpdatedAt
-                            ? new Date(dataUpdatedAt).toLocaleTimeString('vi-VN', {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                              })
-                            : '—'}
-                    </span>
-                </div>
-                <div className='machine-map-hero__actions'>
-                    <Button
-                        className='machine-map-action-button'
-                        icon={<AimOutlined />}
-                        onClick={() => setFitSignal((value) => value + 1)}
-                    >
-                        Căn lại bản đồ
-                    </Button>
-                    <Button
-                        type='primary'
-                        className='machine-map-action-button machine-map-action-button--primary'
-                        icon={<ReloadOutlined />}
-                        onClick={() => refetch()}
-                        loading={isFetching}
-                    >
-                        Làm mới
-                    </Button>
-                </div>
+                <h1>Bản đồ vị trí máy</h1>
+                {updatedAtLabel && <span className='machine-map-live'>{updatedAtLabel}</span>}
             </section>
-
-            <div className='machine-map-summary'>
-                <div className='machine-map-stat'>
-                    <span>Đang hiển thị</span>
-                    <strong>{filtered.length.toLocaleString('vi-VN')}</strong>
-                    <small>máy có GPS</small>
-                </div>
-                <div className='machine-map-stat'>
-                    <span>Nhiều nhất</span>
-                    <strong>{dominantType.label}</strong>
-                    <small>{buildTypeGroups(filtered)[0]?.assets.length ?? 0} máy</small>
-                </div>
-                <button
-                    type='button'
-                    className={`machine-map-stat machine-map-stat--button${mismatchOnly ? 'is-active' : ''}`}
-                    onClick={() => {
-                        setMismatchOnly((value) => !value);
-                        setClusterAssets([]);
-                    }}
-                >
-                    <span>Lệch vị trí</span>
-                    <strong>{mismatchCount.toLocaleString('vi-VN')}</strong>
-                    <small>bấm để lọc nhanh</small>
-                </button>
-                <div className='machine-map-stat'>
-                    <span>Chưa có GPS</span>
-                    <strong>{(data?.withoutGps ?? 0).toLocaleString('vi-VN')}</strong>
-                    <small>chưa quét QR</small>
-                </div>
-            </div>
-
+            {lg && summary}
             <div className='machine-map-layout'>
-                <aside className='machine-map-panel'>
-                    <div className='machine-map-panel__header'>
-                        <span>
-                            <FilterOutlined /> Bộ lọc
-                        </span>
-                        {hasActiveFilter ? (
-                            <button
-                                type='button'
-                                onClick={() => {
-                                    setSelectedPlant('');
-                                    setStatusFilter([]);
-                                    setTypeFilter([]);
-                                    setTypeSearch('');
-                                    setMismatchOnly(false);
-                                    setClusterAssets([]);
-                                }}
-                            >
-                                Xóa lọc
-                            </button>
-                        ) : null}
-                    </div>
-
-                    <div className='machine-map-field'>
-                        <label>Cơ sở</label>
-                        <Select
-                            className='machine-map-select'
-                            value={selectedPlant || undefined}
-                            placeholder='Tất cả cơ sở'
-                            allowClear
-                            onChange={(value) => {
-                                setSelectedPlant(value ?? '');
-                                setClusterAssets([]);
-                            }}
-                            options={plants.map((plant) => ({ value: plant.id, label: plant.name }))}
-                        />
-                    </div>
-
-                    <div className='machine-map-field'>
-                        <label>
-                            Tên máy
-                            <em className='machine-map-field__hint'>{typeGroups.length} tên</em>
-                        </label>
-                        <Input
-                            allowClear
-                            size='small'
-                            className='machine-map-type-search'
-                            placeholder='Tìm tên máy…'
-                            value={typeSearch}
-                            onChange={(event) => setTypeSearch(event.target.value)}
-                        />
-                        <div className='machine-map-type-grid machine-map-type-grid--scroll'>
-                            {typeGroups
-                                .filter(
-                                    (group) =>
-                                        !typeSearch.trim() ||
-                                        normalizeText(group.meta.label).includes(normalizeText(typeSearch)) ||
-                                        typeFilter.includes(group.meta.key)
-                                )
-                                .map((group) => {
-                                    const selected = typeFilter.includes(group.meta.key);
-                                    return (
-                                        <button
-                                            key={group.meta.key}
-                                            type='button'
-                                            className={
-                                                selected ? 'machine-map-type-chip is-active' : 'machine-map-type-chip'
-                                            }
-                                            style={{ '--type-color': group.meta.color } as CSSProperties}
-                                            onClick={() => {
-                                                setTypeFilter((current) =>
-                                                    current.includes(group.meta.key)
-                                                        ? current.filter((key) => key !== group.meta.key)
-                                                        : [...current, group.meta.key]
-                                                );
-                                                setClusterAssets([]);
-                                            }}
-                                        >
-                                            <i aria-hidden='true' />
-                                            <span>{group.meta.label}</span>
-                                            <b>{group.assets.length}</b>
-                                        </button>
-                                    );
-                                })}
-                        </div>
-                    </div>
-
-                    <div className='machine-map-field'>
-                        <label>Trạng thái</label>
-                        <Select
-                            mode='multiple'
-                            className='machine-map-select'
-                            value={statusFilter}
-                            placeholder='Tất cả trạng thái'
-                            allowClear
-                            maxTagCount='responsive'
-                            onChange={(value) => {
-                                setStatusFilter(value as AssetStatus[]);
-                                setClusterAssets([]);
-                            }}
-                            options={STATUS_KEYS.map((status) => ({
-                                value: status,
-                                label: ASSET_STATUS_COLOR[status].label,
-                            }))}
-                        />
-                    </div>
-
-                    <div className='machine-map-switch-row'>
-                        <div>
-                            <strong>Chỉ máy lệch vị trí</strong>
-                            <span>GPS gần nhất khác cơ sở quản lý</span>
-                        </div>
-                        <Switch
-                            checked={mismatchOnly}
-                            onChange={(checked) => {
-                                setMismatchOnly(checked);
-                                setClusterAssets([]);
-                            }}
-                        />
-                    </div>
-
-                    <div className='machine-map-legend'>
-                        <div className='machine-map-legend__title'>
-                            <AppstoreOutlined /> Quy ước hiển thị
-                        </div>
-                        <div className='machine-map-legend__row'>
-                            <span className='machine-map-legend__sample machine-map-legend__sample--type' />
-                            Màu marker = tên máy
-                        </div>
-                        <div className='machine-map-legend__row'>
-                            <span className='machine-map-legend__sample machine-map-legend__sample--status' />
-                            Chấm nhỏ = trạng thái
-                        </div>
-                        <div className='machine-map-legend__row'>
-                            <span className='machine-map-legend__sample machine-map-legend__sample--danger' />
-                            Viền đỏ = lệch vị trí
-                        </div>
-                    </div>
-                </aside>
-
-                <section className='machine-map-stage'>
-                    {isLoading ? (
-                        <div className='machine-map-loading'>
-                            <Spin />
-                            <span>Đang tải bản đồ máy...</span>
-                        </div>
-                    ) : assets.length === 0 ? (
-                        <div className='machine-map-empty'>
-                            <Empty description='Chưa có máy nào được định vị qua quét QR' />
-                        </div>
-                    ) : (
-                        <>
-                            <div className='machine-map-toolbar'>
-                                <button type='button' onClick={() => setFitSignal((value) => value + 1)}>
-                                    <AimOutlined /> Căn lại
-                                </button>
-                                <button
-                                    type='button'
-                                    className={mismatchOnly ? 'is-active' : ''}
-                                    onClick={() => {
-                                        setMismatchOnly((value) => !value);
-                                        setClusterAssets([]);
-                                    }}
-                                >
-                                    <WarningFilled /> Lệch vị trí
-                                </button>
-                                <button type='button' onClick={() => refetch()}>
-                                    <ReloadOutlined /> Tải lại
-                                </button>
-                            </div>
-
-                            {isFetching ? <div className='machine-map-fetching-bar' /> : null}
-
-                            {basemapState !== 'ready' && (
-                                <div className='machine-map-basemap-notice' role='status'>
-                                    <span>
-                                        {basemapState === 'failed'
-                                            ? 'Không tải được nền bản đồ'
-                                            : 'Một phần nền bản đồ chưa tải được'}
-                                    </span>
-                                    <Button size='small' onClick={retryBasemap}>
-                                        Tải lại nền bản đồ
-                                    </Button>
-                                </div>
+                {lg && (
+                    <aside className='machine-map-panel' aria-label='Bộ lọc bản đồ máy'>
+                        <div className='machine-map-panel__header'>
+                            <span>
+                                <FilterOutlined /> Bộ lọc
+                            </span>
+                            {(activeFilterCount > 0 || typeSearch) && (
+                                <Button type='link' size='small' onClick={resetFilters}>
+                                    Xóa lọc
+                                </Button>
                             )}
-
-                            <MapContainer
-                                className='machine-map-canvas'
-                                center={DEFAULT_CENTER}
-                                zoom={DEFAULT_ZOOM}
-                                scrollWheelZoom
-                            >
-                                <MachineBasemap
-                                    key={`${useFallbackBasemap}:${basemapAttempt}`}
-                                    provider={basemap}
-                                    onResult={handleBasemapResult}
-                                />
-                                <FitBounds points={points} signal={fitSignal} />
-                                {facilities.map((facility) => (
-                                    <Marker
-                                        key={`plant-${facility.id}`}
-                                        position={[facility.lat, facility.lng]}
-                                        icon={facilityIcon}
-                                    >
-                                        <Popup className='hd-map-popup-shell'>
-                                            <div className='hd-map-plant-popup'>
-                                                <strong>{facility.name}</strong>
-                                                {facility.code ? <span>{facility.code}</span> : null}
-                                            </div>
-                                        </Popup>
-                                    </Marker>
-                                ))}
-                                <ClusterMarkers
-                                    assets={filtered}
-                                    onSelect={handleSelect}
-                                    onClusterSelect={(items) => setClusterAssets(items)}
-                                />
-                            </MapContainer>
-                        </>
-                    )}
-
-                    {filtered.length === 0 && assets.length > 0 ? (
-                        <div className='machine-map-no-result'>
-                            <Tag color='default'>Không có máy khớp bộ lọc</Tag>
                         </div>
-                    ) : null}
+                        {filterFields}
+                    </aside>
+                )}
+                <div className='machine-map-workspace'>
+                    <div className='machine-map-toolbar'>
+                        <strong className='machine-map-toolbar__scope'>{selectedPlantName}</strong>
+                        <div className='machine-map-toolbar__actions'>
+                            {!lg && (
+                                <Button icon={<FilterOutlined />} onClick={() => setFilterOpen(true)}>
+                                    Bộ lọc{activeFilterCount ? ` (${activeFilterCount})` : ''}
+                                </Button>
+                            )}
+                            <Button
+                                icon={<AimOutlined />}
+                                aria-label='Căn lại bản đồ'
+                                title='Căn lại bản đồ'
+                                disabled={!points.length}
+                                onClick={() => setFitSignal((value) => value + 1)}
+                            />
+                            <Button
+                                icon={<ReloadOutlined />}
+                                aria-label='Làm mới dữ liệu'
+                                title='Làm mới dữ liệu'
+                                loading={isFetching}
+                                onClick={() => void refetch()}
+                            />
+                        </div>
+                    </div>
+                    <section className='machine-map-stage' aria-label='Vị trí GPS của máy'>
+                        {isLoading ? (
+                            <div className='machine-map-loading'>
+                                <Spin />
+                                <span>Đang tải bản đồ máy...</span>
+                            </div>
+                        ) : isError && !data ? (
+                            <div className='machine-map-empty'>
+                                <Empty description='Không tải được dữ liệu vị trí máy' />
+                            </div>
+                        ) : (
+                            <>
+                                {isFetching ? <div className='machine-map-fetching-bar' /> : null}
 
-                    {clusterAssets.length ? (
-                        <aside className='machine-map-cluster-panel'>
-                            <div className='machine-map-cluster-panel__head'>
-                                <div>
-                                    <span>Cụm máy</span>
-                                    <strong>{clusterAssets.length.toLocaleString('vi-VN')} máy cùng vùng</strong>
-                                    <small>{selectedPlantName || 'Tất cả cơ sở'}</small>
-                                </div>
-                                <button
-                                    type='button'
-                                    onClick={() => setClusterAssets([])}
-                                    aria-label='Đóng danh sách cụm'
+                                {basemapState !== 'ready' && (
+                                    <div className='machine-map-basemap-notice' role='status'>
+                                        <span>
+                                            {basemapState === 'failed'
+                                                ? 'Không tải được nền bản đồ'
+                                                : 'Một phần nền bản đồ chưa tải được'}
+                                        </span>
+                                        <Button size='small' onClick={retryBasemap}>
+                                            Tải lại nền bản đồ
+                                        </Button>
+                                    </div>
+                                )}
+
+                                <MapContainer
+                                    className='machine-map-canvas'
+                                    center={DEFAULT_CENTER}
+                                    zoom={DEFAULT_ZOOM}
+                                    scrollWheelZoom={false}
                                 >
-                                    <CloseOutlined />
-                                </button>
-                            </div>
+                                    <MachineBasemap
+                                        key={`${useFallbackBasemap}:${basemapAttempt}`}
+                                        provider={basemap}
+                                        onResult={handleBasemapResult}
+                                    />
+                                    <MapSize />
+                                    <FitBounds points={points} signal={fitSignal} />
+                                    {scopedFacilities.map((facility) => (
+                                        <Marker
+                                            key={`plant-${facility.id}`}
+                                            position={[facility.lat, facility.lng]}
+                                            icon={facilityIcon}
+                                        >
+                                            <Popup className='hd-map-popup-shell'>
+                                                <div className='hd-map-plant-popup'>
+                                                    <strong>{facility.name}</strong>
+                                                    {facility.code ? <span>{facility.code}</span> : null}
+                                                </div>
+                                            </Popup>
+                                        </Marker>
+                                    ))}
+                                    <ClusterMarkers
+                                        assets={filtered}
+                                        onSelect={handleSelect}
+                                        onClusterSelect={(items) => setClusterAssets(items)}
+                                    />
+                                </MapContainer>
+                            </>
+                        )}
 
-                            <div className='machine-map-cluster-panel__body'>
-                                {clusterGroups.map((group) => (
-                                    <section key={group.meta.key} className='machine-map-cluster-group'>
-                                        <div className='machine-map-cluster-group__title'>
-                                            <span style={{ '--type-color': group.meta.color } as CSSProperties}>
-                                                {group.meta.shortLabel}
-                                            </span>
-                                            <strong>{group.meta.label}</strong>
-                                            <b>{group.assets.length}</b>
-                                        </div>
-                                        <div className='machine-map-cluster-list'>
-                                            {group.assets.map((asset) => {
-                                                const statusMeta = getAssetStatusColor(asset.status);
-                                                return (
-                                                    <button
-                                                        key={asset.id}
-                                                        type='button'
-                                                        className='machine-map-cluster-item'
-                                                        onClick={() => handleSelect(asset.id)}
-                                                    >
-                                                        <div>
-                                                            <strong>{getAssetDisplayCode(asset)}</strong>
-                                                            <span>
-                                                                {asset.name || asset.model || 'Chưa có tên máy'}
-                                                            </span>
-                                                            <small>
-                                                                {[asset.plantName, asset.brandName, asset.area]
-                                                                    .filter(Boolean)
-                                                                    .join(' / ') || 'Chưa rõ vị trí'}
-                                                            </small>
-                                                        </div>
-                                                        <i
-                                                            style={
-                                                                { '--status-color': statusMeta.color } as CSSProperties
-                                                            }
-                                                        >
-                                                            {statusMeta.label}
-                                                        </i>
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                    </section>
-                                ))}
+                        {data && (!filtered.length || isError) && (
+                            <div className='machine-map-no-result' role='status'>
+                                {isError
+                                    ? 'Chưa thể làm mới dữ liệu vị trí'
+                                    : assets.length
+                                      ? 'Không có máy khớp bộ lọc'
+                                      : 'Chưa có máy nào có tọa độ GPS'}
                             </div>
-                        </aside>
-                    ) : null}
-                </section>
+                        )}
+
+                        {clusterAssets.length ? (
+                            <aside className='machine-map-cluster-panel'>
+                                <div className='machine-map-cluster-panel__head'>
+                                    <div>
+                                        <span>Cụm máy</span>
+                                        <strong>{clusterAssets.length.toLocaleString('vi-VN')} máy cùng vùng</strong>
+                                        <small>{selectedPlantName}</small>
+                                    </div>
+                                    <button
+                                        type='button'
+                                        onClick={() => setClusterAssets([])}
+                                        aria-label='Đóng danh sách cụm'
+                                    >
+                                        <CloseOutlined />
+                                    </button>
+                                </div>
+
+                                <div className='machine-map-cluster-panel__body'>
+                                    {clusterGroups.map((group) => (
+                                        <section key={group.meta.key} className='machine-map-cluster-group'>
+                                            <div className='machine-map-cluster-group__title'>
+                                                <span style={{ '--type-color': group.meta.color } as CSSProperties}>
+                                                    {group.meta.shortLabel}
+                                                </span>
+                                                <strong>{group.meta.label}</strong>
+                                                <b>{group.assets.length}</b>
+                                            </div>
+                                            <div className='machine-map-cluster-list'>
+                                                {group.assets.map((asset) => {
+                                                    const statusMeta = getAssetStatusColor(asset.status);
+                                                    return (
+                                                        <button
+                                                            key={asset.id}
+                                                            type='button'
+                                                            className='machine-map-cluster-item'
+                                                            onClick={() => handleSelect(asset.id)}
+                                                        >
+                                                            <div>
+                                                                <strong>{getAssetDisplayCode(asset)}</strong>
+                                                                <span>
+                                                                    {asset.name || asset.model || 'Chưa có tên máy'}
+                                                                </span>
+                                                                <small>
+                                                                    {[asset.plantName, asset.brandName, asset.area]
+                                                                        .filter(Boolean)
+                                                                        .join(' / ') || 'Chưa rõ vị trí'}
+                                                                </small>
+                                                            </div>
+                                                            <i
+                                                                style={
+                                                                    {
+                                                                        '--status-color': statusMeta.color,
+                                                                    } as CSSProperties
+                                                                }
+                                                            >
+                                                                {statusMeta.label}
+                                                            </i>
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </section>
+                                    ))}
+                                </div>
+                            </aside>
+                        ) : null}
+                    </section>
+                </div>
             </div>
+            {!lg && summary}
+            <Drawer
+                title='Bộ lọc bản đồ máy'
+                placement='bottom'
+                size='auto'
+                open={!lg && filterOpen}
+                onClose={() => setFilterOpen(false)}
+                classNames={{ section: 'machine-map-filter-drawer' }}
+                footer={
+                    <div className='machine-map-filter-footer'>
+                        <Button onClick={resetFilters} disabled={!activeFilterCount && !typeSearch}>
+                            Xóa lọc
+                        </Button>
+                        <Button type='primary' onClick={() => setFilterOpen(false)}>
+                            {data ? `Xem bản đồ (${formatCount(filtered.length)} máy)` : 'Xem bản đồ'}
+                        </Button>
+                    </div>
+                }
+            >
+                {filterFields}
+            </Drawer>
         </div>
     );
 };

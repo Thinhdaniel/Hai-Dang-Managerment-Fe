@@ -9488,96 +9488,26 @@ body.chat-immersive .mobile-bottom-nav {
 /* Header phẳng, không đóng hộp — theo mẫu fleet dashboard: tiêu đề + meta 1 dòng, hành động bên phải */
 .machine-map-hero {
     display: flex;
-    align-items: flex-end;
+    align-items: baseline;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: 16px;
+    gap: 6px 16px;
     padding: 2px 2px 0;
 }
 
-.machine-map-hero__copy {
-    min-width: 0;
-}
-
-.machine-map-hero__eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: #64748b;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-}
-
 .machine-map-live {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    margin-top: 8px;
     color: #64748b;
     font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
 }
 
-.machine-map-live i {
-    width: 8px;
-    height: 8px;
-    border-radius: 999px;
-    background: #15803d;
-    animation: machineMapLivePulse 2s ease-in-out infinite;
-}
-
-@keyframes machineMapLivePulse {
-    0%,
-    100% {
-        box-shadow: 0 0 0 0 rgba(21, 128, 61, 0.35);
-    }
-    50% {
-        box-shadow: 0 0 0 5px rgba(21, 128, 61, 0);
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .machine-map-live i {
-        animation: none;
-    }
-}
-
 .machine-map-hero h1 {
-    margin: 2px 0 0;
+    margin: 0;
     color: #0f172a;
     font-size: 20px;
     font-weight: 700;
-    letter-spacing: -0.01em;
     line-height: 1.25;
-}
-
-.machine-map-hero p {
-    max-width: 680px;
-    margin: 3px 0 0;
-    color: #64748b;
-    font-size: 13px;
-    font-weight: 400;
-    line-height: 1.5;
-}
-
-.machine-map-hero__actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px;
-}
-
-.machine-map-action-button.ant-btn {
-    height: 34px;
-    border-radius: 8px;
-    font-weight: 600;
-}
-
-.machine-map-action-button--primary.ant-btn-primary {
-    background: #2f51d9;
-    box-shadow: none;
 }
 
 /* Dải KPI: MỘT thanh liền, các ô ngăn bằng kẻ chỉ — không phải 4 card trôi nổi */
@@ -9586,7 +9516,7 @@ body.chat-immersive .mobile-bottom-nav {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     overflow: hidden;
     border: 1px solid #e2e8f0;
-    border-radius: 12px;
+    border-radius: 8px;
     background: #ffffff;
 }
 
@@ -9621,8 +9551,6 @@ button.machine-map-stat:hover {
     color: #64748b;
     font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
 }
 
 .machine-map-stat strong {
@@ -9637,9 +9565,14 @@ button.machine-map-stat:hover {
 }
 
 .machine-map-stat small {
-    color: #94a3b8;
+    color: #64748b;
     font-size: 12px;
     font-weight: 400;
+}
+
+.machine-map-stat .machine-map-stat__name {
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 
 .machine-map-stat--button.is-active {
@@ -9654,7 +9587,7 @@ button.machine-map-stat:hover {
 .machine-map-layout {
     display: grid;
     grid-template-columns: minmax(280px, 330px) minmax(0, 1fr);
-    align-items: stretch;
+    align-items: start;
     gap: 16px;
 }
 
@@ -9664,10 +9597,39 @@ button.machine-map-stat:hover {
     flex-direction: column;
     gap: 16px;
     border: 1px solid #e2e8f0;
-    border-radius: 12px;
+    border-radius: 8px;
     background: #ffffff;
     box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
     padding: 14px;
+}
+
+.machine-map-filter-fields {
+    display: grid;
+    min-width: 0;
+    gap: 16px;
+}
+
+.machine-map-filter-empty {
+    color: #64748b;
+    font-size: 12px;
+}
+
+.ant-drawer .machine-map-filter-drawer {
+    max-height: min(82dvh, 680px);
+    border-radius: 8px 8px 0 0;
+}
+
+.machine-map-filter-footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: space-between;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.machine-map-filter-footer .ant-btn,
+.machine-map-filter-drawer .machine-map-type-chip {
+    min-height: 44px;
 }
 
 .machine-map-panel__header {
@@ -9896,11 +9858,11 @@ button.machine-map-stat:hover {
 
 .machine-map-stage {
     position: relative;
+    isolation: isolate;
     overflow: hidden;
-    min-height: 640px;
-    height: min(74dvh, 780px);
+    height: clamp(440px, 67dvh, 780px);
     border: 1px solid #e2e8f0;
-    border-radius: 12px;
+    border-radius: 8px;
     background: #eef2f6;
     box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
 }
@@ -9943,10 +9905,18 @@ button.machine-map-stat:hover {
     box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
 }
 
-.machine-map-canvas .leaflet-control-zoom a {
+.machine-map-canvas .leaflet-bar.leaflet-control-zoom a {
+    width: 44px;
+    height: 44px;
+    line-height: 44px;
     border-color: #eef2f7;
     background: #ffffff;
     color: #475569;
+}
+
+.machine-map-canvas .leaflet-control-zoom a:focus-visible {
+    outline: 2px solid #2f51d9;
+    outline-offset: -3px;
 }
 
 .machine-map-canvas .leaflet-control-zoom a:hover {
@@ -9954,45 +9924,38 @@ button.machine-map-stat:hover {
     color: #0f172a;
 }
 
+.machine-map-workspace {
+    display: grid;
+    min-width: 0;
+    gap: 8px;
+}
+
 .machine-map-toolbar {
-    position: absolute;
-    z-index: 500;
-    top: 12px;
-    right: 12px;
     display: flex;
-    gap: 2px;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    background: #ffffff;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
-    padding: 3px;
-}
-
-.machine-map-toolbar button {
-    display: inline-flex;
+    min-width: 0;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    border: 0;
-    border-radius: 7px;
-    background: transparent;
-    color: #475569;
-    cursor: pointer;
-    font-size: 12px;
+    justify-content: space-between;
+    gap: 6px 12px;
+}
+
+.machine-map-toolbar__scope {
+    min-width: 0;
+    color: #334155;
+    font-size: 14px;
     font-weight: 600;
-    padding: 7px 10px;
-    transition:
-        background 0.12s ease,
-        color 0.12s ease;
+    overflow-wrap: anywhere;
 }
 
-.machine-map-toolbar button:hover {
-    background: #f1f5f9;
-    color: #0f172a;
+.machine-map-toolbar__actions {
+    display: flex;
+    gap: 6px;
 }
 
-.machine-map-toolbar button.is-active {
-    background: #eef2ff;
-    color: #2f51d9;
+.machine-map-toolbar__actions .ant-btn {
+    min-height: 36px;
+    min-width: 36px;
+    border-radius: 8px;
 }
 
 .machine-map-fetching-bar {
@@ -10019,7 +9982,6 @@ button.machine-map-stat:hover {
 .machine-map-loading,
 .machine-map-empty {
     display: flex;
-    min-height: 560px;
     height: 100%;
     flex-direction: column;
     align-items: center;
@@ -10037,8 +9999,17 @@ button.machine-map-stat:hover {
 .machine-map-no-result {
     position: absolute;
     z-index: 510;
-    top: 68px;
+    top: 10px;
     left: 50%;
+    width: max-content;
+    max-width: calc(100% - 120px);
+    padding: 6px 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #fff;
+    color: #334155;
+    font-size: 12px;
+    text-align: center;
     pointer-events: none;
     transform: translateX(-50%);
 }
@@ -10718,16 +10689,7 @@ button.machine-map-stat:hover {
     }
 }
 
-@media (max-width: 1023px) {
-    .machine-map-hero {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-
-    .machine-map-hero__actions {
-        justify-content: flex-start;
-    }
-
+@media (max-width: 991px) {
     .machine-map-summary {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -10736,17 +10698,21 @@ button.machine-map-stat:hover {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .machine-map-panel {
-        order: 1;
+    .machine-map-stat:nth-child(-n + 2) {
+        border-bottom: 1px solid #eef2f7;
+    }
+
+    .machine-map-stat:nth-child(even) {
+        border-right: 0;
     }
 
     .machine-map-stage {
-        order: 2;
-        min-height: 600px;
+        height: clamp(340px, 57dvh, 580px);
     }
 
-    .machine-map-type-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+    .machine-map-toolbar__actions .ant-btn {
+        min-height: 44px;
+        min-width: 44px;
     }
 }
 
@@ -10755,76 +10721,17 @@ button.machine-map-stat:hover {
         gap: 12px;
     }
 
-    .machine-map-hero {
-        border-radius: 16px;
-        padding: 15px;
-    }
-
     .machine-map-hero h1 {
-        font-size: 23px;
-    }
-
-    .machine-map-hero p {
-        font-size: 12.5px;
-    }
-
-    .machine-map-hero__actions {
-        width: 100%;
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .machine-map-action-button.ant-btn {
-        width: 100%;
-    }
-
-    .machine-map-summary {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
+        font-size: 20px;
     }
 
     .machine-map-stat {
-        min-height: 86px;
-        border-radius: 14px;
+        min-height: 72px;
         padding: 12px;
     }
 
     .machine-map-stat strong {
-        font-size: 21px;
-    }
-
-    .machine-map-panel {
-        border-radius: 16px;
-        padding: 14px;
-    }
-
-    .machine-map-type-grid {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .machine-map-stage {
-        min-height: 520px;
-        height: 62dvh;
-        border-radius: 16px;
-    }
-
-    .machine-map-toolbar {
-        top: 10px;
-        right: 10px;
-        left: 10px;
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .machine-map-toolbar button {
-        justify-content: center;
-        padding: 8px 6px;
-    }
-
-    .machine-map-no-result {
-        top: 64px;
-        width: calc(100% - 24px);
-        text-align: center;
+        font-size: 18px;
     }
 
     .machine-map-cluster-panel {
@@ -10847,18 +10754,6 @@ button.machine-map-stat:hover {
 }
 
 @media (max-width: 420px) {
-    .machine-map-summary {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .machine-map-hero__actions {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .machine-map-toolbar button {
-        font-size: 11px;
-    }
-
     .machine-map-cluster-item {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -10869,9 +10764,7 @@ button.machine-map-stat:hover {
         animation: none !important;
     }
 
-    .machine-map-toolbar button,
-    .machine-map-type-chip,
-    .machine-map-action-button.ant-btn {
+    .machine-map-type-chip {
         transition: none !important;
     }
 }
