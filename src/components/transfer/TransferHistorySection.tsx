@@ -50,7 +50,12 @@ const TransferHistorySection = ({
                 <div className='flex flex-col items-start gap-1'>
                     <span className='font-semibold text-slate-800'>{formatDate(value)}</span>
                     {onView && (
-                        <Button type='link' icon={<EyeOutlined />} className='!px-0' onClick={() => onView(record)}>
+                        <Button
+                            type='link'
+                            icon={<EyeOutlined />}
+                            className='!px-0 max-lg:min-h-[44px]'
+                            onClick={() => onView(record)}
+                        >
                             Xem chi tiết
                         </Button>
                     )}

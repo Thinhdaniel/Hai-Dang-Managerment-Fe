@@ -185,6 +185,7 @@ export interface Asset {
     id: string;
     name: string;
     machineCode: string;
+    legacyTagNumber?: string;
     publicId?: string;
     serial: string;
     type: string;

@@ -210,7 +210,8 @@ const renderOwnershipPill = (ownershipType: AssetOwnershipType = AssetOwnershipT
     );
 };
 
-const getAssetLocation = (asset: Asset) => asset.area || asset.plant?.name || 'Chưa gắn khu vực';
+const getAssetLocation = (asset: Asset) => asset.area || 'Chưa gắn khu vực';
+const getAssetPlantName = (asset: Asset) => asset.plant?.name || 'Chưa gắn cơ sở';
 const isTransferBlockedAsset = isTransferBlockedAssetStatus;
 const getTransferBlockedReason = getTransferBlockedAssetReason;
 const formatNumber = (value?: number) => (value ?? 0).toLocaleString('vi-VN');
@@ -719,10 +720,17 @@ const AssetList: React.FC = () => {
             title: 'MÃ MÁY',
             dataIndex: 'machineCode',
             key: 'machineCode',
-            render: (text: string) => (
-                <span className='inline-flex items-center rounded border border-blue-100 bg-blue-50 px-2 py-1 font-mono text-xs font-semibold text-blue-700'>
-                    {text}
-                </span>
+            render: (text: string, record) => (
+                <div className='flex flex-col items-start gap-1'>
+                    <span className='inline-flex items-center rounded border border-blue-100 bg-blue-50 px-2 py-1 font-mono text-xs font-semibold text-blue-700'>
+                        {text}
+                    </span>
+                    {record.legacyTagNumber && (
+                        <span className='text-xs font-medium [overflow-wrap:anywhere] text-slate-600'>
+                            Thẻ cũ: {record.legacyTagNumber}
+                        </span>
+                    )}
+                </div>
             ),
         },
         {
@@ -766,7 +774,7 @@ const AssetList: React.FC = () => {
             title: 'CƠ SỞ',
             dataIndex: ['plant', 'name'],
             key: 'plant',
-            render: (_value, record) => <span className='text-slate-700'>{record.plant?.name || '-'}</span>,
+            render: (_value, record) => <span className='text-slate-700'>{getAssetPlantName(record)}</span>,
         },
         {
             title: 'THAO TÁC',
@@ -991,7 +999,7 @@ const AssetList: React.FC = () => {
                 <div className='asset-mobile-filter__bar'>
                     <Input
                         prefix={<SearchOutlined className='text-slate-400' />}
-                        placeholder='Tìm mã máy, tên máy, serial...'
+                        placeholder='Tìm mã máy, serial, số thẻ cũ...'
                         value={draftFilters.search}
                         onChange={(event) => setDraftFilters((prev) => ({ ...prev, search: event.target.value }))}
                         onPressEnter={handleApplyMobileFilters}
@@ -1065,7 +1073,7 @@ const AssetList: React.FC = () => {
                 <div className='min-w-[220px] flex-1'>
                     <Input
                         prefix={<SearchOutlined className='text-slate-400' />}
-                        placeholder='Tên máy, mã máy, serial, model...'
+                        placeholder='Tên máy, mã máy, serial, số thẻ cũ...'
                         value={draftFilters.search}
                         onChange={(event) => setDraftFilters((prev) => ({ ...prev, search: event.target.value }))}
                         onPressEnter={applyFilters}
@@ -1254,7 +1262,10 @@ const AssetList: React.FC = () => {
                                             {renderOwnershipPill(asset.ownershipType)}
                                         </span>
                                         <span className='asset-mobile-card__meta'>
-                                            <span>{getAssetLocation(asset)}</span>
+                                            {asset.legacyTagNumber && <span>Thẻ cũ: {asset.legacyTagNumber}</span>}
+                                            <span className='[overflow-wrap:anywhere] !whitespace-normal'>
+                                                {getAssetPlantName(asset)} · {getAssetLocation(asset)}
+                                            </span>
                                             <span>{asset.model || asset.type || 'Chưa có model'}</span>
                                             <span>{asset.serial || 'Chưa có serial'}</span>
                                         </span>

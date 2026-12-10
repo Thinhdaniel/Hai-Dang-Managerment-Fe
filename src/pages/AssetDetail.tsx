@@ -1216,6 +1216,11 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
                             >
                                 {asset.machineCode || 'Chưa có mã máy'}
                             </Text>
+                            {asset.legacyTagNumber && (
+                                <Tag className='max-w-full [overflow-wrap:anywhere] whitespace-normal'>
+                                    Thẻ cũ: {asset.legacyTagNumber}
+                                </Tag>
+                            )}
                             <Tag color={status.color}>{status.label}</Tag>
                         </div>
                         <p className='asset-profile-header-location'>

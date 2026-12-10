@@ -20,6 +20,7 @@ const { Text } = Typography;
 type AssetFormValues = {
     name: string;
     machineCode?: string;
+    legacyTagNumber?: string;
     typeCode?: string;
     serial?: string;
     type: string;
@@ -89,6 +90,7 @@ const AssetFormModal: React.FC<AssetFormModalProps> = ({ open, onClose, initialV
         form.setFieldsValue({
             name: initialValues.name,
             machineCode: initialValues.machineCode,
+            legacyTagNumber: initialValues.legacyTagNumber,
             serial: initialValues.serial,
             type: initialValues.type,
             model: initialValues.model || initialValues.type,
@@ -165,6 +167,7 @@ const AssetFormModal: React.FC<AssetFormModalProps> = ({ open, onClose, initialV
             await onSubmit({
                 name: values.name.trim(),
                 machineCode: values.machineCode?.trim() || '',
+                legacyTagNumber: values.legacyTagNumber?.trim() ?? '',
                 typeCode: values.typeCode?.trim() || undefined,
                 serial: values.serial?.trim(),
                 type: values.type.trim(),
@@ -290,6 +293,9 @@ const AssetFormModal: React.FC<AssetFormModalProps> = ({ open, onClose, initialV
                             </div>
                             <Form.Item name='serial' label='Số serial'>
                                 <Input allowClear placeholder='Ví dụ: DDL-8000A-2024' />
+                            </Form.Item>
+                            <Form.Item name='legacyTagNumber' label='Số thẻ treo cũ'>
+                                <Input allowClear maxLength={64} placeholder='Ví dụ: 227 hoặc 0227' />
                             </Form.Item>
                             <Form.Item
                                 name='brandId'
