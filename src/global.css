@@ -9911,6 +9911,24 @@ button.machine-map-stat:hover {
     background: #eef2f6;
 }
 
+.machine-map-basemap-notice {
+    position: absolute;
+    z-index: 460;
+    bottom: 34px;
+    left: 12px;
+    display: flex;
+    max-width: calc(100% - 24px);
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #fff;
+    color: #334155;
+    font-size: 13px;
+}
+
 .machine-map-canvas .leaflet-control-attribution {
     border-radius: 6px 0 0 0;
     background: rgba(255, 255, 255, 0.85);

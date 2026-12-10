@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MapContainer, Marker, Popup, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -28,20 +28,59 @@ const DEFAULT_CENTER: [number, number] = [16.0, 107.8];
 const DEFAULT_ZOOM = 6;
 const STATUS_KEYS = Object.values(AssetStatus);
 const CARTO_BASEMAP_KEY = String(import.meta.env.VITE_CARTO_BASEMAP_KEY || '').trim();
-const BASEMAP = CARTO_BASEMAP_KEY
+const OSM_BASEMAP = {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxNativeZoom: 19,
+};
+const CARTO_BASEMAP = CARTO_BASEMAP_KEY
     ? {
-          url: `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(CARTO_BASEMAP_KEY)}`,
+          url: `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(CARTO_BASEMAP_KEY)}`,
           attribution:
-              '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-          subdomains: 'abcd',
-          maxZoom: 20,
+              '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+          maxNativeZoom: 20,
       }
-    : {
-          url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-          subdomains: 'abc',
-          maxZoom: 19,
-      };
+    : null;
+
+type BasemapState = 'ready' | 'partial' | 'failed';
+
+function MachineBasemap({
+    provider,
+    onResult,
+}: {
+    provider: typeof OSM_BASEMAP;
+    onResult: (state: BasemapState) => void;
+}) {
+    const counts = useRef({ loaded: 0, failed: 0 });
+    const eventHandlers = useMemo(
+        () => ({
+            loading: () => {
+                counts.current = { loaded: 0, failed: 0 };
+            },
+            tileload: () => {
+                counts.current.loaded++;
+            },
+            tileerror: () => {
+                counts.current.failed++;
+            },
+            load: () => {
+                const { loaded, failed } = counts.current;
+                if (failed) onResult(loaded ? 'partial' : 'failed');
+                else if (loaded) onResult('ready');
+            },
+        }),
+        [onResult]
+    );
+
+    return (
+        <TileLayer
+            {...provider}
+            maxZoom={20}
+            referrerPolicy='strict-origin-when-cross-origin'
+            eventHandlers={eventHandlers}
+        />
+    );
+}
 
 type TypeMeta = {
     key: string;
@@ -402,6 +441,25 @@ const MapPage: React.FC = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
     const { data, isLoading, isFetching, refetch, dataUpdatedAt } = useAssetLocations();
+    const [useFallbackBasemap, setUseFallbackBasemap] = useState(false);
+    const [basemapState, setBasemapState] = useState<BasemapState>('ready');
+    const [basemapAttempt, setBasemapAttempt] = useState(0);
+    const basemap = (!useFallbackBasemap && CARTO_BASEMAP) || OSM_BASEMAP;
+    const handleBasemapResult = useCallback(
+        (state: BasemapState) => {
+            if (state === 'failed' && basemap === CARTO_BASEMAP) {
+                setUseFallbackBasemap(true);
+                return;
+            }
+            setBasemapState(state);
+        },
+        [basemap]
+    );
+    const retryBasemap = () => {
+        setBasemapState('ready');
+        setUseFallbackBasemap(false);
+        setBasemapAttempt((attempt) => attempt + 1);
+    };
     const { data: plants = [] } = useQuery({ queryKey: ['plants'], queryFn: () => plantService.getAll() });
 
     const [selectedPlant, setSelectedPlant] = useState<string>(user?.plantId ?? '');
@@ -707,17 +765,29 @@ const MapPage: React.FC = () => {
 
                             {isFetching ? <div className='machine-map-fetching-bar' /> : null}
 
+                            {basemapState !== 'ready' && (
+                                <div className='machine-map-basemap-notice' role='status'>
+                                    <span>
+                                        {basemapState === 'failed'
+                                            ? 'Không tải được nền bản đồ'
+                                            : 'Một phần nền bản đồ chưa tải được'}
+                                    </span>
+                                    <Button size='small' onClick={retryBasemap}>
+                                        Tải lại nền bản đồ
+                                    </Button>
+                                </div>
+                            )}
+
                             <MapContainer
                                 className='machine-map-canvas'
                                 center={DEFAULT_CENTER}
                                 zoom={DEFAULT_ZOOM}
                                 scrollWheelZoom
                             >
-                                <TileLayer
-                                    attribution={BASEMAP.attribution}
-                                    url={BASEMAP.url}
-                                    subdomains={BASEMAP.subdomains}
-                                    maxZoom={BASEMAP.maxZoom}
+                                <MachineBasemap
+                                    key={`${useFallbackBasemap}:${basemapAttempt}`}
+                                    provider={basemap}
+                                    onResult={handleBasemapResult}
                                 />
                                 <FitBounds points={points} signal={fitSignal} />
                                 {facilities.map((facility) => (
