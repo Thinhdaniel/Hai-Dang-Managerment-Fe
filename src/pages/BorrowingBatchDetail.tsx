@@ -37,6 +37,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import PageHeader from '../components/shared/PageHeader';
+import BorrowingKitPanel from '../components/transactions/BorrowingKitPanel';
 import QrCameraScanner from '../components/QrCameraScanner';
 import TransactionStatusBadge from '../components/transactions/TransactionStatusBadge';
 import TransactionTypeBadge from '../components/transactions/TransactionTypeBadge';
@@ -116,7 +117,7 @@ const BorrowingBatchDetail: React.FC = () => {
     const [returnForm] = Form.useForm<ReturnFormValues>();
     const [editBatchForm] = Form.useForm<EditBatchFormValues>();
 
-    const [activeTab, setActiveTab] = useState('receive');
+    const [activeTab, setActiveTab] = useState('kit');
     const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
     // Nhận máy KHÔNG dán tem — không đụng gì vào máy khách, nhận diện bằng serial/mã đối tác
     const [noQrReceive, setNoQrReceive] = useState(false);
@@ -127,6 +128,7 @@ const BorrowingBatchDetail: React.FC = () => {
     const [readingLabel, setReadingLabel] = useState(false);
     const [isBulkReceiveOpen, setIsBulkReceiveOpen] = useState(false);
     const [bulkReceiveText, setBulkReceiveText] = useState('');
+    const [bulkKitMode, setBulkKitMode] = useState(false);
     const [isEditBatchOpen, setIsEditBatchOpen] = useState(false);
     const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
     const [selectedReturnIds, setSelectedReturnIds] = useState<React.Key[]>([]);
@@ -391,7 +393,7 @@ const BorrowingBatchDetail: React.FC = () => {
             message.warning('Chưa nhận diện được máy nào — mỗi dòng cần ít nhất tên máy');
             return;
         }
-        await bulkReceiveMutation.mutateAsync({ rows: bulkReceiveRows });
+        await bulkReceiveMutation.mutateAsync({ rows: bulkReceiveRows, kitMode: bulkKitMode || undefined });
     };
 
     const handleReturnDetected = async (rawValue: string) => {
@@ -722,6 +724,35 @@ const BorrowingBatchDetail: React.FC = () => {
                 onChange={setActiveTab}
                 items={[
                     {
+                        key: 'kit',
+                        label: 'Biên bản và linh kiện',
+                        children: (
+                            <BorrowingKitPanel
+                                key={id}
+                                batchId={id}
+                                items={items}
+                                closed={batchClosed}
+                                receiveAction={
+                                    items.length < batch.plannedQuantity &&
+                                    batch.status !== 'partially_returned' && (
+                                        <Button
+                                            type='primary'
+                                            className='!min-h-11'
+                                            icon={<PlusOutlined />}
+                                            onClick={() => {
+                                                setBulkKitMode(true);
+                                                setBulkReceiveText('');
+                                                setIsBulkReceiveOpen(true);
+                                            }}
+                                        >
+                                            Nhận bộ máy chính
+                                        </Button>
+                                    )
+                                }
+                            />
+                        ),
+                    },
+                    {
                         key: 'receive',
                         label: 'Quét nhận máy',
                         children: (
@@ -769,7 +800,10 @@ const BorrowingBatchDetail: React.FC = () => {
                                         icon={<PlusOutlined />}
                                         className='mt-2'
                                         disabled={batchClosed}
-                                        onClick={() => setIsBulkReceiveOpen(true)}
+                                        onClick={() => {
+                                            setBulkKitMode(false);
+                                            setIsBulkReceiveOpen(true);
+                                        }}
                                     >
                                         Nhận nhanh nhiều máy
                                     </Button>
@@ -1050,7 +1084,7 @@ const BorrowingBatchDetail: React.FC = () => {
 
             <Modal
                 open={isBulkReceiveOpen}
-                title='Nhận nhanh nhiều máy'
+                title={bulkKitMode ? 'Xác nhận nhận bộ máy chính' : 'Nhận nhanh nhiều máy'}
                 width={640}
                 onCancel={() => setIsBulkReceiveOpen(false)}
                 okText={`Nhận ${bulkReceiveRows.length} máy`}
@@ -1063,14 +1097,20 @@ const BorrowingBatchDetail: React.FC = () => {
                     showIcon
                     type='info'
                     className='mb-3 rounded-xl'
-                    message='Dùng cho máy chưa từng có trên hệ thống và sắp trả ngay'
-                    description='Không cần nhãn hiệu/model/loại máy — chỉ để đủ thông tin lập biên bản bàn giao. Mỗi dòng 1 máy, các ô cách nhau dấu | : Tên máy | Serial | Mã máy đối tác. Chỉ tên máy là bắt buộc, hai ô sau có thể để trống.'
+                    message={
+                        bulkKitMode
+                            ? 'Mỗi dòng tạo một hồ sơ máy mượn trong danh mục'
+                            : 'Nhận máy chưa có trên hệ thống'
+                    }
+                    description='Mỗi dòng: Tên máy | Serial | Mã máy đối tác. Chỉ tên bắt buộc.'
                 />
                 <Input.TextArea
                     rows={10}
                     value={bulkReceiveText}
                     onChange={(event) => setBulkReceiveText(event.target.value)}
-                    placeholder={'Máy 1 kim Juki | SN-00123 | KH-102\nMáy vắt sổ 4 chỉ | | KH-118\nMáy trần đè'}
+                    placeholder={
+                        bulkKitMode ? 'Máy bông - Bộ 01\nMáy bông - Bộ 02' : 'Máy 1 kim Juki | SN-00123 | KH-102'
+                    }
                     className='font-mono text-sm'
                 />
                 <div className='mt-2 text-xs font-semibold text-slate-500'>

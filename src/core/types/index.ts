@@ -212,6 +212,20 @@ export interface Asset {
     updatedAt: string;
     hasOpenTransfer?: boolean;
     disposalRecords?: AssetDisposalItem[];
+    borrowingKit?: {
+        batchId: string;
+        batchCode: string;
+        canOpenBatch: boolean;
+        parts: {
+            id: string;
+            name: string;
+            unit: string;
+            note?: string;
+            received: number;
+            returned: number;
+            onHand: number;
+        }[];
+    };
 }
 
 export interface AssetFilter extends PaginationParams {
@@ -350,8 +364,10 @@ export interface Transfer {
         plantId?: string;
         area?: string;
         machineCode?: string;
+        kitParts?: { name: string; unit: string; quantity: number }[];
         name?: string;
     }[];
+    kitPartsConfirmed?: boolean;
     toPlantId: string;
     toPlant?: Plant;
     toArea?: string;
@@ -910,6 +926,7 @@ export interface ReceiveBorrowingBatchByQrPayload {
 }
 
 export interface ReceiveBorrowingBatchBulkPayload {
+    kitMode?: boolean;
     rows: Array<{
         name: string;
         model?: string;

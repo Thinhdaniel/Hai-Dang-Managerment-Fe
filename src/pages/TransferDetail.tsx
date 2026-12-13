@@ -152,7 +152,7 @@ const TransferDetail: React.FC = () => {
     });
 
     const completeMutation = useMutation({
-        mutationFn: (payload: { receivedBy: string; handoverImages?: string[] }) =>
+        mutationFn: (payload: { receivedBy: string; handoverImages?: string[]; kitPartsConfirmed?: boolean }) =>
             transferService.complete(id, payload),
         onSuccess: () => {
             invalidate();
@@ -551,6 +551,36 @@ const TransferDetail: React.FC = () => {
                         ) : (
                             <Empty description='Không có dữ liệu máy trong lệnh' />
                         )}
+                        {transfer.sourceSnapshots?.some((snapshot) => snapshot.kitParts) && (
+                            <section className='mt-4 grid gap-2 border-t border-slate-200 pt-3'>
+                                <h3 className='m-0 text-base font-semibold'>Linh kiện đi kèm lúc lập lệnh</h3>
+                                {transfer.kitPartsConfirmed && (
+                                    <span className='text-sm font-medium text-emerald-700'>
+                                        Đã đối chiếu đủ khi bàn giao
+                                    </span>
+                                )}
+                                {transfer.sourceSnapshots
+                                    .filter((snapshot) => snapshot.kitParts)
+                                    .map((snapshot) => (
+                                        <div key={snapshot.assetId} className='min-w-0 [overflow-wrap:anywhere]'>
+                                            <strong>{snapshot.machineCode || snapshot.name}</strong>
+                                            {snapshot.kitParts?.length ? (
+                                                <ul className='my-1 pl-5'>
+                                                    {snapshot.kitParts.map((part, index) => (
+                                                        <li key={index}>
+                                                            {part.name}: {part.quantity} {part.unit}
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            ) : (
+                                                <div className='text-sm text-slate-500'>
+                                                    Không có linh kiện đã phân bộ đang giữ
+                                                </div>
+                                            )}
+                                        </div>
+                                    ))}
+                            </section>
+                        )}
                     </Card>
 
                     <Card
@@ -773,6 +803,7 @@ const TransferDetail: React.FC = () => {
             <HandoverModal
                 open={handoverOpen}
                 assetName={getTransferAssetLabel(transfer)}
+                kits={transfer.sourceSnapshots}
                 submitting={completeMutation.isPending}
                 onClose={() => setHandoverOpen(false)}
                 onSubmit={async (payload) => {

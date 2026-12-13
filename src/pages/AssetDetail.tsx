@@ -331,7 +331,7 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
             payload,
         }: {
             transferId: string;
-            payload: { receivedBy: string; handoverImages?: string[] };
+            payload: { receivedBy: string; handoverImages?: string[]; kitPartsConfirmed?: boolean };
         }) => transferService.complete(transferId, payload),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['transfers', 'asset', id] });
@@ -482,7 +482,11 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
         }
     };
 
-    const handleHandover = async (payload: { receivedBy: string; handoverImages?: string[] }) => {
+    const handleHandover = async (payload: {
+        receivedBy: string;
+        handoverImages?: string[];
+        kitPartsConfirmed?: boolean;
+    }) => {
         if (!handoverTransfer) return;
         try {
             setCompletingId(handoverTransfer.id);
@@ -620,6 +624,38 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
 
     const overviewContent = (
         <div className='asset-profile-overview'>
+            {asset.borrowingKit && (
+                <section className='grid gap-3 border-b border-slate-200 bg-white p-4' aria-label='Linh kiện đi kèm'>
+                    <div className='flex flex-wrap items-center justify-between gap-2'>
+                        <h2 className='m-0 text-base font-semibold'>Linh kiện đi kèm</h2>
+                        {asset.borrowingKit.canOpenBatch ? (
+                            <Link to={`/borrowings/batches/${asset.borrowingKit.batchId}`}>Mở lô và biên bản gốc</Link>
+                        ) : (
+                            <span className='text-sm text-slate-500'>{asset.borrowingKit.batchCode}</span>
+                        )}
+                    </div>
+                    {asset.borrowingKit.parts.map((part) => (
+                        <div
+                            key={part.id}
+                            className='flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-slate-100 py-2'
+                        >
+                            <div className='min-w-0 [overflow-wrap:anywhere]'>
+                                <strong>{part.name}</strong>
+                                {part.note && <div className='text-sm text-slate-500'>{part.note}</div>}
+                            </div>
+                            <span className='text-sm'>
+                                Nhận {part.received} · Trả {part.returned} ·{' '}
+                                <strong>
+                                    Còn giữ {part.onHand} {part.unit}
+                                </strong>
+                            </span>
+                        </div>
+                    ))}
+                    {!asset.borrowingKit.parts.length && (
+                        <p className='m-0 text-sm text-slate-500'>Chưa có linh kiện phân cho bộ này.</p>
+                    )}
+                </section>
+            )}
             <section className='asset-profile-identification' aria-labelledby='asset-identification-title'>
                 <div className='asset-profile-identity'>
                     <h2 id='asset-identification-title'>Nhận diện máy</h2>
@@ -1429,6 +1465,7 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
                     <HandoverModal
                         open
                         assetName={getTransferAssetLabel(handoverTransfer)}
+                        kits={handoverTransfer.sourceSnapshots}
                         submitting={completeTransferMutation.isPending}
                         onClose={() => setHandoverTransfer(null)}
                         onSubmit={handleHandover}

@@ -159,7 +159,7 @@ const TransferList: React.FC = () => {
     });
 
     const completeMutation = useMutation({
-        mutationFn: ({ id, payload }: { id: string; payload: { receivedBy: string; handoverImages?: string[] } }) =>
+        mutationFn: ({ id, payload }: { id: string; payload: Parameters<typeof transferService.complete>[1] }) =>
             transferService.complete(id, payload),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['transfers'] });
@@ -260,7 +260,7 @@ const TransferList: React.FC = () => {
         setHandoverTransfer(transfer);
     };
 
-    const handleHandoverSubmit = async (payload: { receivedBy: string; handoverImages?: string[] }) => {
+    const handleHandoverSubmit = async (payload: Parameters<typeof transferService.complete>[1]) => {
         if (!handoverTransfer) return;
         try {
             setCompletingTransferId(handoverTransfer.id);
@@ -940,6 +940,7 @@ const TransferList: React.FC = () => {
             <HandoverModal
                 open={Boolean(handoverTransfer)}
                 assetName={handoverTransfer ? getTransferAssetLabel(handoverTransfer) : undefined}
+                kits={handoverTransfer?.sourceSnapshots}
                 submitting={completeMutation.isPending}
                 onClose={() => setHandoverTransfer(null)}
                 onSubmit={handleHandoverSubmit}

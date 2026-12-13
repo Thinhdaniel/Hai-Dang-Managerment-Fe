@@ -1,17 +1,20 @@
 import { useState } from 'react';
-import { Button, Form, Input, Modal, Upload, message as antMessage } from 'antd';
+import { Button, Checkbox, Form, Input, Modal, Upload, message as antMessage } from 'antd';
 import { CameraOutlined, CheckCircleOutlined, DeleteOutlined, LoadingOutlined } from '@ant-design/icons';
 import type { UploadFile } from 'antd';
 import { APP_ENVs } from '../../core/config/enviroments';
+import type { Transfer } from '../../core/types';
 
 type HandoverPayload = {
     receivedBy: string;
     handoverImages: string[];
+    kitPartsConfirmed?: boolean;
 };
 
 type Props = {
     open: boolean;
     assetName?: string;
+    kits?: Transfer['sourceSnapshots'];
     submitting?: boolean;
     onClose: () => void;
     onSubmit: (payload: HandoverPayload) => Promise<void>;
@@ -44,13 +47,16 @@ const uploadToCloudinary = async (file: File): Promise<string> => {
     return data.secure_url as string;
 };
 
-const HandoverModal = ({ open, assetName, submitting, onClose, onSubmit }: Props) => {
+const HandoverModal = ({ open, assetName, kits, submitting, onClose, onSubmit }: Props) => {
     const [form] = Form.useForm();
     const [images, setImages] = useState<UploadItem[]>([]);
+    const [kitPartsConfirmed, setKitPartsConfirmed] = useState(false);
+    const withParts = kits?.filter((kit) => Boolean(kit.kitParts?.length)) ?? [];
 
     const handleClose = () => {
         form.resetFields();
         setImages([]);
+        setKitPartsConfirmed(false);
         onClose();
     };
 
@@ -84,13 +90,18 @@ const HandoverModal = ({ open, assetName, submitting, onClose, onSubmit }: Props
     };
 
     const handleFinish = async (values: { receivedBy: string }) => {
+        if (withParts.length && !kitPartsConfirmed) return;
         const uploading = images.some((i) => i.uploading);
         if (uploading) {
             antMessage.warning('Đang upload ảnh, vui lòng chờ...');
             return;
         }
         const cloudUrls = images.filter((i) => i.cloudUrl && !i.error).map((i) => i.cloudUrl!);
-        await onSubmit({ receivedBy: values.receivedBy.trim(), handoverImages: cloudUrls });
+        await onSubmit({
+            receivedBy: values.receivedBy.trim(),
+            handoverImages: cloudUrls,
+            kitPartsConfirmed: withParts.length ? kitPartsConfirmed : undefined,
+        });
         handleClose();
     };
 
@@ -119,6 +130,7 @@ const HandoverModal = ({ open, assetName, submitting, onClose, onSubmit }: Props
                     key='submit'
                     type='primary'
                     loading={submitting || isUploading}
+                    disabled={withParts.length > 0 && !kitPartsConfirmed}
                     onClick={() => form.submit()}
                     className='rounded-lg bg-emerald-600 font-medium hover:!bg-emerald-700'
                     icon={<CheckCircleOutlined />}
@@ -135,6 +147,26 @@ const HandoverModal = ({ open, assetName, submitting, onClose, onSubmit }: Props
                 </div>
             )}
 
+            {withParts.length > 0 && (
+                <section className='mb-4 grid gap-2 border-b border-slate-200 pb-3'>
+                    <h3 className='m-0 text-sm font-semibold'>Linh kiện bàn giao theo bộ</h3>
+                    {withParts.map((kit) => (
+                        <div key={kit.assetId} className='min-w-0 [overflow-wrap:anywhere]'>
+                            <strong>{kit.machineCode || kit.name}</strong>
+                            <ul className='my-1 pl-5'>
+                                {kit.kitParts?.map((part, index) => (
+                                    <li key={index}>
+                                        {part.name}: {part.quantity} {part.unit}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    ))}
+                    <Checkbox checked={kitPartsConfirmed} onChange={(e) => setKitPartsConfirmed(e.target.checked)}>
+                        Đã kiểm đủ linh kiện bàn giao
+                    </Checkbox>
+                </section>
+            )}
             <Form
                 form={form}
                 layout='vertical'
