@@ -1,6 +1,6 @@
 import api from '../lib/api';
 import axiosInstance from '../lib/axios';
-import type { CreateTransferPayload, Transfer, TransferFilter, PaginatedResponse } from '../types';
+import type { Movement, CreateTransferPayload, Transfer, TransferFilter, PaginatedResponse } from '../types';
 
 const BASE = '/transfers';
 
@@ -17,8 +17,12 @@ const downloadBlob = (data: unknown, filename: string) => {
 };
 
 export const transferService = {
-    getAll: (params: Partial<TransferFilter>): Promise<PaginatedResponse<Transfer>> =>
-        api.get<PaginatedResponse<Transfer>>(BASE, { params }),
+    config: () => api.get<{ version: number; plants: string[] }>(BASE + '/config'),
+    move: (id: string, input: Movement) => api.patch<Transfer>(BASE + '/' + id + '/move', input),
+    getAll: (
+        params: Partial<TransferFilter>
+    ): Promise<PaginatedResponse<Transfer> & { counts?: Record<string, number> }> =>
+        api.get<PaginatedResponse<Transfer> & { counts?: Record<string, number> }>(BASE, { params }),
 
     getByAsset: (assetId: string): Promise<Transfer[]> => api.get<Transfer[]>(`${BASE}/asset/${assetId}`),
 

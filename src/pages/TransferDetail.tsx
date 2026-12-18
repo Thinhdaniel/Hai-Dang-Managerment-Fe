@@ -1,3 +1,5 @@
+import TransferWorkspace from '../components/transfer/TransferWorkspace';
+import {operates} from '../components/transfer/workflow';
 import React, { useMemo, useState } from 'react';
 import {
     Alert,
@@ -113,7 +115,7 @@ const getTransferAssetLabel = (transfer: Transfer) => {
 };
 
 const getTransferCode = (transfer: Transfer) =>
-    `TRF-${new Date(transfer.createdAt).getFullYear()}-${transfer.id.slice(-4).toUpperCase()}`;
+    transfer.code||`TRF-${new Date(transfer.createdAt).getFullYear()}-${transfer.id.slice(-4).toUpperCase()}`;
 
 const getTransferFromPlantId = (transfer: Transfer) => transfer.fromPlantId || transfer.fromPlant?.id;
 
@@ -262,6 +264,7 @@ const TransferDetail: React.FC = () => {
         return <Empty description='Không tìm thấy lệnh điều chuyển' className='py-20' />;
     }
 
+    if(transfer.workflowVersion===2&&transfer.progress)return <TransferWorkspace key={transfer.id} order={transfer}/>;
     const stepIndex = STEP_MAP[transfer.status] ?? 0;
     const isClosed = ['rejected', 'cancelled', 'completed'].includes(transfer.status);
     const transferCode = getTransferCode(transfer);
@@ -411,7 +414,7 @@ const TransferDetail: React.FC = () => {
                                     Xuất phiếu xuất kho
                                 </Button>
                             ) : null}
-                            {transfer.status === 'pending' && canManage ? (
+                            {transfer.status === 'pending' && operates(user,transfer.fromPlantId) ? (
                                 <ConfirmAction
                                     intent='warning'
                                     title='Duyệt lệnh điều chuyển'
@@ -424,7 +427,7 @@ const TransferDetail: React.FC = () => {
                                     </Button>
                                 </ConfirmAction>
                             ) : null}
-                            {transfer.status === 'approved' && canManage ? (
+                            {transfer.status === 'approved' && operates(user,transfer.toPlantId) ? (
                                 <Button
                                     type='primary'
                                     icon={<CheckCircleOutlined />}

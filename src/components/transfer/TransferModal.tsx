@@ -1,4 +1,6 @@
-import { useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { transferService } from '../../core/services/transfer.service';
+import { useEffect, useState } from 'react';
 import { Alert, App, Button, DatePicker, Form, Input, Modal, Select, Tag } from 'antd';
 import {
     ArrowRightOutlined,
@@ -16,6 +18,8 @@ import type { Asset, CreateTransferPayload, Plant } from '../../core/types';
 const { TextArea } = Input;
 
 type TransferModalFormValues = {
+    purpose: string;
+    expectedAt?: dayjs.Dayjs;
     toPlantId: string;
     toArea?: string;
     reason: string;
@@ -60,11 +64,22 @@ const TransferModal = ({
 }: TransferModalProps) => {
     const { message, modal } = App.useApp();
     const [form] = Form.useForm<TransferModalFormValues>();
-    const transferAssets = assets.length ? assets : asset ? [asset] : [];
+    const [removed, remove] = useState<string[]>([]);
+    const transferAssets = (assets.length ? assets : asset ? [asset] : []).filter((m) => !removed.includes(m.id));
     const firstAsset = transferAssets[0] ?? null;
     const sourcePlantId = firstAsset?.plantId;
     const toPlantId = Form.useWatch('toPlantId', form);
     const toArea = Form.useWatch('toArea', form);
+    const config = useQuery({
+        queryKey: ['transfer-config'],
+        queryFn: transferService.config,
+        enabled: open,
+        retry: false,
+    });
+    const routes = config.data?.plants ?? [];
+    const modern =
+        config.data?.version === 2 &&
+        (routes.includes('*') || (routes.includes(sourcePlantId || '') && routes.includes(toPlantId)));
     const selectedPlant = plants.find((plant) => plant.id === toPlantId);
     const sourceAreaSummary = getSourceAreaSummary(transferAssets);
     const hasMultipleSourceAreas = sourceAreaSummary === 'Nhiều khu vực';
@@ -74,13 +89,14 @@ const TransferModal = ({
 
     useEffect(() => {
         if (!open) {
+            remove([]);
             form.resetFields();
             return;
         }
 
         form.setFieldsValue({
             toPlantId: defaultToPlantId ?? firstAsset?.plantId,
-            toArea: hasMultipleSourceAreas ? undefined : firstAsset?.area,
+            toArea: undefined,
             transferDate: dayjs(),
             reason: '',
             note: '',
@@ -88,6 +104,10 @@ const TransferModal = ({
     }, [firstAsset, form, hasMultipleSourceAreas, open, defaultToPlantId]);
 
     const handleFinish = async (values: TransferModalFormValues) => {
+        if (!config.data) {
+            message.warning('Chưa tải được cấu hình. Hãy mở lại biểu mẫu.');
+            return;
+        }
         if (!transferAssets.length) return;
         if (blockedReason) {
             message.error(`${blockedAsset?.machineCode || blockedAsset?.name}: ${blockedReason}`);
@@ -107,6 +127,13 @@ const TransferModal = ({
 
         const submit = async () => {
             await onSubmit({
+                ...(modern
+                    ? {
+                          workflowVersion: 2 as const,
+                          purpose: values.purpose,
+                          expectedAt: values.expectedAt?.toISOString(),
+                      }
+                    : {}),
                 assetId: transferAssets[0].id,
                 assetIds: transferAssets.map((item) => item.id),
                 toPlantId: values.toPlantId,
@@ -187,10 +214,10 @@ const TransferModal = ({
                     size='large'
                     icon={<SwapOutlined />}
                     loading={submitting}
-                    disabled={Boolean(blockedReason)}
+                    disabled={Boolean(blockedReason) || !config.data || !transferAssets.length}
                     onClick={() => form.submit()}
                 >
-                    Tạo lệnh điều chuyển
+                    Gửi duyệt {transferAssets.length} máy
                 </Button>,
             ]}
         >
@@ -273,7 +300,7 @@ const TransferModal = ({
                             {transferAssets.map((item) => (
                                 <div
                                     key={item.id}
-                                    className='flex items-start justify-between gap-3 rounded-lg border border-transparent px-3 py-2.5 transition-colors hover:border-slate-200 hover:bg-slate-50'
+                                    className='flex flex-wrap items-start justify-between gap-3 rounded-lg border border-transparent px-3 py-2.5 transition-colors hover:border-slate-200 hover:bg-slate-50'
                                 >
                                     <div className='min-w-0'>
                                         <div className='truncate text-sm font-semibold text-slate-900'>{item.name}</div>
@@ -288,6 +315,11 @@ const TransferModal = ({
                                     <Tag color='blue' variant='outlined' className='shrink-0 font-mono'>
                                         {item.machineCode || item.id}
                                     </Tag>
+                                    {transferAssets.length > 1 && (
+                                        <Button style={{ minHeight: 44 }} onClick={() => remove([...removed, item.id])}>
+                                            Bỏ
+                                        </Button>
+                                    )}
                                 </div>
                             ))}
                         </div>
@@ -316,6 +348,7 @@ const TransferModal = ({
                             >
                                 <Select
                                     allowClear
+                                    onChange={() => form.setFieldValue('toArea', undefined)}
                                     placeholder='Chọn cơ sở đến'
                                     size='large'
                                     showSearch={{ optionFilterProp: 'label' }}
@@ -327,7 +360,11 @@ const TransferModal = ({
                                 />
                             </Form.Item>
 
-                            <Form.Item label='Khu vực đến' name='toArea'>
+                            <Form.Item
+                                label='Khu vực đến'
+                                name='toArea'
+                                rules={[{ required: isSamePlant, whitespace: true, message: 'Nhập điểm nhận nội bộ' }]}
+                            >
                                 <Input
                                     size='large'
                                     prefix={<EnvironmentOutlined />}
@@ -361,6 +398,37 @@ const TransferModal = ({
                             />
                         </Form.Item>
 
+                        {modern ? (
+                            <>
+                                <Form.Item
+                                    name='purpose'
+                                    label='Mục đích'
+                                    rules={[{ required: true, message: 'Chọn mục đích' }]}
+                                >
+                                    <Select
+                                        size='large'
+                                        options={Object.entries({
+                                            production: 'Cấp cho sản xuất',
+                                            storage: 'Nhập kho',
+                                            relocation: 'Đổi chuyền',
+                                            repair: 'Chuyển sửa chữa',
+                                            other: 'Khác',
+                                        }).map(([value, label]) => ({ value, label }))}
+                                    />
+                                </Form.Item>
+                                <Form.Item name='expectedAt' label='Hạn nhận dự kiến'>
+                                    <DatePicker showTime format='DD/MM/YYYY HH:mm' size='large' />
+                                </Form.Item>
+                            </>
+                        ) : (
+                            <p>
+                                {config.isLoading
+                                    ? 'Đang kiểm tra tuyến…'
+                                    : config.isError
+                                      ? 'Không tải được cấu hình giao nhận.'
+                                      : 'Tuyến này sử dụng bàn giao cả lệnh theo phiên bản cũ.'}
+                            </p>
+                        )}
                         <Form.Item label='Ghi chú bàn giao' name='note'>
                             <TextArea rows={3} placeholder='Người nhận, yêu cầu lắp đặt, tình trạng bàn giao...' />
                         </Form.Item>

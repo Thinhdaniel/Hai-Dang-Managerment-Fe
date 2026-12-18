@@ -68,6 +68,9 @@ const STATUS_VISUAL: Record<string, StatusVisual> = {
     [AssetStatus.PENDING_DISPOSAL]: 'warn',
     [AssetStatus.BORROWING]: 'loan',
     [AssetStatus.LOANED_OUT]: 'loan',
+    [AssetStatus.IN_TRANSIT]: 'warn',
+    [AssetStatus.AWAITING_INSTALLATION]: 'warn',
+    [AssetStatus.INSPECTION]: 'warn',
     [AssetStatus.STORAGE]: 'idle',
 };
 

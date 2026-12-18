@@ -1,3 +1,5 @@
+import {operates,stages} from './workflow';
+import {useAuth} from '../../core/contexts/AuthContext';
 import { Button, Card, Empty, Table, Tooltip, Typography, type TableColumnsType } from 'antd';
 import { CheckCircleOutlined, CheckOutlined, CloseOutlined, EyeOutlined, StopOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -40,6 +42,7 @@ const TransferHistorySection = ({
     onReject,
     onCancel,
 }: TransferHistorySectionProps) => {
+    const {user}=useAuth();
     const columns: TableColumnsType<Transfer> = [
         {
             title: 'NGÀY CHUYỂN',
@@ -117,7 +120,7 @@ const TransferHistorySection = ({
             dataIndex: 'status',
             key: 'status',
             width: 140,
-            render: (status) => <TransferStatusBadge status={status} />,
+            render: (status,r) => r.progress?stages[r.progress.stage]:<TransferStatusBadge status={status} />,
         },
     ];
 
@@ -129,7 +132,7 @@ const TransferHistorySection = ({
             align: 'right',
             render: (_value, record) => (
                 <div className='flex items-center justify-end gap-2'>
-                    {record.status === 'pending' && onApprove ? (
+                    {record.status === 'pending' && operates(user,record.fromPlantId) && onApprove ? (
                         <ConfirmAction
                             intent='warning'
                             title='Duyệt lệnh điều chuyển'
@@ -147,7 +150,7 @@ const TransferHistorySection = ({
                             </Tooltip>
                         </ConfirmAction>
                     ) : null}
-                    {record.status === 'approved' && onComplete ? (
+                    {record.workflowVersion!==2&&record.status === 'approved' && operates(user,record.toPlantId)&&onComplete ? (
                         <ConfirmAction
                             intent='primary'
                             title='Hoàn tất điều chuyển'

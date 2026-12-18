@@ -31,7 +31,7 @@ type UploadItem = {
 
 const MAX_IMAGES = 3;
 
-const uploadToCloudinary = async (file: File): Promise<string> => {
+export const uploadToCloudinary = async (file: File): Promise<string> => {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('upload_preset', APP_ENVs.CLOUDINARY_UPLOAD_PRESET);

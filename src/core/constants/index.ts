@@ -17,6 +17,9 @@ export const ASSET_STATUS_LABEL: Record<AssetStatus, string> = {
     [AssetStatus.BROKEN]: 'Máy lỗi',
     [AssetStatus.BORROWING]: 'Đang mượn',
     [AssetStatus.LOANED_OUT]: 'Đang cho đối tác mượn',
+    [AssetStatus.IN_TRANSIT]: 'Đang vận chuyển',
+    [AssetStatus.AWAITING_INSTALLATION]: 'Chờ lắp',
+    [AssetStatus.INSPECTION]: 'Chờ kiểm tra',
     [AssetStatus.STORAGE]: 'Tồn kho',
     [AssetStatus.RETURNED_TO_PARTNER]: 'Đã trả đối tác',
 };
@@ -29,6 +32,9 @@ export const ASSET_STATUS_COLOR: Record<AssetStatus, string> = {
     [AssetStatus.BROKEN]: 'error',
     [AssetStatus.BORROWING]: 'purple',
     [AssetStatus.LOANED_OUT]: 'cyan',
+    [AssetStatus.IN_TRANSIT]: 'blue',
+    [AssetStatus.AWAITING_INSTALLATION]: 'orange',
+    [AssetStatus.INSPECTION]: 'orange',
     [AssetStatus.STORAGE]: 'default',
     [AssetStatus.RETURNED_TO_PARTNER]: 'default',
 };
@@ -41,6 +47,9 @@ export const ASSET_STATUS_HEX: Record<AssetStatus, string> = {
     [AssetStatus.BROKEN]: '#f5222d',
     [AssetStatus.BORROWING]: '#722ed1',
     [AssetStatus.LOANED_OUT]: '#0891b2',
+    [AssetStatus.IN_TRANSIT]: '#2563eb',
+    [AssetStatus.AWAITING_INSTALLATION]: '#b45309',
+    [AssetStatus.INSPECTION]: '#b45309',
     [AssetStatus.STORAGE]: '#8c8c8c',
     [AssetStatus.RETURNED_TO_PARTNER]: '#64748b',
 };
@@ -54,6 +63,9 @@ export const ASSET_STATUS_TRANSITIONS: Record<AssetStatus, AssetStatus[]> = {
     [AssetStatus.BROKEN]: [AssetStatus.MAINTENANCE],
     [AssetStatus.BORROWING]: [AssetStatus.ACTIVE],
     [AssetStatus.LOANED_OUT]: [],
+    [AssetStatus.IN_TRANSIT]: [],
+    [AssetStatus.AWAITING_INSTALLATION]: [],
+    [AssetStatus.INSPECTION]: [],
     [AssetStatus.STORAGE]: [AssetStatus.ACTIVE],
     [AssetStatus.RETURNED_TO_PARTNER]: [],
 };

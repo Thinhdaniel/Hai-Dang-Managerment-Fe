@@ -42,6 +42,7 @@ export const AuthProvider = ({ children }: PropsWithChildren) => {
     const [accessToken, setAccessToken] = useState<string | null>(() => getStoredAccessToken());
 
     const clearLocalSession = useCallback(() => {
+        try { Object.keys(sessionStorage).filter(k=>k.startsWith('tr-draft:')).forEach(k=>sessionStorage.removeItem(k)); } catch { /* private browsing */ }
         clearStoredAccessToken();
         clearAllAssistantSessions();
         setAccessToken(null);

@@ -1,3 +1,4 @@
+import {operates,stages} from '../components/transfer/workflow';
 import React, { lazy, useMemo, useRef, useState } from 'react';
 import {
     Alert,
@@ -79,6 +80,9 @@ const STATUS_CFG: Record<AssetStatus, { label: string; color: string; badge: str
     broken: { label: 'Lỗi / hỏng', color: 'red', badge: 'error' },
     borrowing: { label: 'Đang mượn', color: 'purple', badge: 'processing' },
     loaned_out: { label: 'Đang cho đối tác mượn', color: 'cyan', badge: 'processing' },
+    in_transit: { label: 'Đang vận chuyển', color: 'blue', badge: 'default' },
+    awaiting_installation: { label: 'Chờ lắp', color: 'orange', badge: 'default' },
+    inspection: { label: 'Chờ kiểm tra', color: 'orange', badge: 'default' },
     storage: { label: 'Tồn kho', color: 'default', badge: 'default' },
     returned_to_partner: { label: 'Đã trả đối tác', color: 'default', badge: 'default' },
 };
@@ -212,7 +216,7 @@ function ProfileQueryNotice({ sources }: { sources: { label: string; query: Prof
 
 const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
     const navigate = useNavigate();
-    const { role } = useAuth();
+    const { role,user } = useAuth();
     const queryClient = useQueryClient();
     const { message } = App.useApp();
     const canManage = hasManagerAccess(role);
@@ -515,7 +519,7 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
     }
 
     const status = STATUS_CFG[asset.status] ?? { label: 'Chưa xác định', color: 'default' };
-    const openTransfer = transfers.find((transfer: Transfer) => ['pending', 'approved'].includes(transfer.status));
+    const openTransfer = transfers.find((transfer: Transfer) => (!transfer.openAssetIds||transfer.openAssetIds.includes(asset.id))&&['pending', 'approved'].includes(transfer.status));
     const hasOpenTransfer = asset.hasOpenTransfer || Boolean(openTransfer);
     const returnedToPartner = isReturnedToPartner(asset.status);
     const loanedOut = asset.status === AssetStatus.LOANED_OUT;
@@ -605,7 +609,7 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
     const lastSeenPlant = locationMismatch?.actualPlantName || lastSeen?.plantName;
     const lastSeenAt = locationMismatch?.scannedAt || lastSeen?.scannedAt;
     const hasCoordinates = typeof lastSeen?.lat === 'number' && typeof lastSeen.lng === 'number';
-    const hasActiveWork = hasOpenTransfer || loanedOut || overdueMaintenance.length > 0 || inDisposalFlow;
+    const hasActiveWork = !!asset.pendingInstallTransferId || hasOpenTransfer || loanedOut || overdueMaintenance.length > 0 || inDisposalFlow;
     const canOpenDisposalBatch = Boolean(latestDisposalRecord?.batchId && canManage);
     const historyOptions = HISTORY_FILTERS.filter(({ value }) => value !== 'qr-scan' || canViewQrLog);
     const selectedHistory =
@@ -707,6 +711,7 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
                     <h2 id='asset-active-work-title'>Việc đang diễn ra</h2>
                     <ProfileQueryNotice sources={activitySources.filter(({ kind }) => kind !== 'qr-scan')} />
                     <div className='asset-profile-rows'>
+                        {asset.pendingInstallTransferId&&!hasOpenTransfer&&operates(user,asset.plantId)&&<Button type="primary" style={{minHeight:44}} onClick={()=>navigate('/transfers/'+asset.pendingInstallTransferId+'?asset='+asset.id)}>Xác nhận đã lắp</Button>}
                         {hasOpenTransfer && (
                             <div className='asset-profile-row'>
                                 <div>
@@ -720,7 +725,7 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
                                 <div className='asset-profile-row-actions'>
                                     {openTransfer && (
                                         <Tag color='gold'>
-                                            {openTransfer.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}
+                                            {openTransfer.progress?stages[openTransfer.progress.stage]:openTransfer.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}
                                         </Tag>
                                     )}
                                     {openTransfer ? (
@@ -1333,7 +1338,7 @@ const AssetDetailProfile: React.FC<{ id: string }> = ({ id }) => {
                                     }
                                     approvingTransferId={approvingId}
                                     completingTransferId={completingId}
-                                    onView={(transfer) => navigate(`/transfers/${transfer.id}`)}
+                                    onView={(transfer) => navigate(`/transfers/${transfer.id}?asset=${asset.id}`)}
                                     onCreate={
                                         canTransfer && !transferDisabledReason
                                             ? () => setIsTransferOpen(true)

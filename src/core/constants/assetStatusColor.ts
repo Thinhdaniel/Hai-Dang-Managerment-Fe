@@ -10,6 +10,9 @@ export const ASSET_STATUS_COLOR: Record<AssetStatus, { color: string; label: str
     [AssetStatus.BROKEN]: { color: '#f43f5e', label: 'Lỗi' },
     [AssetStatus.BORROWING]: { color: '#6366f1', label: 'Đang mượn' },
     [AssetStatus.LOANED_OUT]: { color: '#0891b2', label: 'Đang cho đối tác mượn' },
+    [AssetStatus.IN_TRANSIT]: { color: '#2563eb', label: 'Đang vận chuyển' },
+    [AssetStatus.AWAITING_INSTALLATION]: { color: '#b45309', label: 'Chờ lắp' },
+    [AssetStatus.INSPECTION]: { color: '#b45309', label: 'Chờ kiểm tra' },
     [AssetStatus.STORAGE]: { color: '#64748b', label: 'Tồn kho' },
     [AssetStatus.RETURNED_TO_PARTNER]: { color: '#94a3b8', label: 'Đã trả đối tác' },
 };

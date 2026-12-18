@@ -113,6 +113,27 @@ const statusMeta: Record<AssetStatus, { bg: string; text: string; border: string
         dot: 'bg-cyan-600',
         label: 'Cho đối tác mượn',
     },
+    in_transit: {
+        bg: 'bg-slate-100',
+        text: 'text-slate-700',
+        border: 'border-slate-300',
+        dot: 'bg-slate-500',
+        label: 'Đang vận chuyển',
+    },
+    awaiting_installation: {
+        bg: 'bg-slate-100',
+        text: 'text-slate-700',
+        border: 'border-slate-300',
+        dot: 'bg-slate-500',
+        label: 'Chờ lắp',
+    },
+    inspection: {
+        bg: 'bg-slate-100',
+        text: 'text-slate-700',
+        border: 'border-slate-300',
+        dot: 'bg-slate-500',
+        label: 'Chờ kiểm tra',
+    },
     storage: {
         bg: 'bg-slate-100',
         text: 'text-slate-700',

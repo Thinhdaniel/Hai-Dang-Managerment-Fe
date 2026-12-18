@@ -1,0 +1,62 @@
+import type { Transfer, TransferRow, User, MovementAction, Usage } from '../../core/types';
+export const actions: Record<MovementAction, string> = {
+    dispatch: 'Xuất máy',
+    receive: 'Nhận máy',
+    internal: 'Bàn giao nội bộ',
+    report: 'Báo chưa nhận',
+    resolve: 'Đối chiếu',
+    return: 'Nhận lại tại nguồn',
+    close_unsent: 'Đóng phần chưa xuất',
+    install: 'Xác nhận đã lắp',
+};
+export const usages: Record<Usage, string> = {
+    storage: 'Tồn kho',
+    active: 'Đã đưa vào sử dụng',
+    awaiting_installation: 'Chờ lắp',
+    inspection: 'Chờ kiểm tra',
+    broken: 'Máy hỏng',
+    preserve: 'Giữ trạng thái kỹ thuật',
+};
+export const stages: Record<string, string> = {
+    pending: 'Chờ duyệt',
+    legacy: 'Chờ xác minh bàn giao',
+    ready: 'Đã duyệt, chờ xuất',
+    internal: 'Chờ bàn giao nội bộ',
+    in_transit: 'Đang vận chuyển',
+    partial: 'Nhận một phần',
+    discrepancy: 'Có chênh lệch',
+    completed: 'Hoàn tất',
+    cancelled: 'Đã hủy',
+    rejected: 'Từ chối',
+};
+export const globalRole = (u?: User | null) => u?.role === 'admin' || u?.role === 'director';
+export const operates = (u: User | null | undefined, id: string) =>
+    globalRole(u) || (u?.role === 'manager' && !!id && u.plantId === id);
+export const outstanding = (r: TransferRow) => !!r.issue && !r.issue.resolvedAt;
+export const technical = (r: TransferRow) => r.status === 'broken' || r.status === 'maintenance';
+export const code = (t: Transfer) =>
+    t.code || 'TRF-' + new Date(t.createdAt).getFullYear() + '-' + t.id.slice(-4).toUpperCase();
+export function eligible(r: TransferRow, a: MovementAction) {
+    if (r.closedAt) return false;
+    switch (a) {
+        case 'install':
+            return !r.installedAt && !outstanding(r) && (r.finalStatus || r.receiveStatus) === 'awaiting_installation';
+        case 'resolve':
+            return !!r.receivedAt && outstanding(r);
+        case 'report':
+            return !!r.sentAt && !r.receivedAt && !outstanding(r);
+        case 'receive':
+        case 'return':
+            return !!r.sentAt && !r.receivedAt;
+        default:
+            return !r.sentAt;
+    }
+}
+export function choices(t: Transfer, u: User | null | undefined) {
+    const result: MovementAction[] = [];
+    if (t.status !== 'approved') return result;
+    if (operates(u, t.toPlantId)) result.push('receive', 'resolve', 'report');
+    if (operates(u, t.fromPlantId)) result.push(t.fromPlantId === t.toPlantId ? 'internal' : 'dispatch', 'return');
+    if (globalRole(u) && t.progress?.sent) result.push('close_unsent');
+    return result.filter((a) => t.sourceSnapshots?.some((r) => eligible(r, a)));
+}

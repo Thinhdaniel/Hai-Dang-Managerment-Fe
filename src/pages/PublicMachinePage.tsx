@@ -19,6 +19,9 @@ const statusMeta: Record<AssetStatus, { label: string; className: string }> = {
     broken: { label: 'Hỏng', className: 'border-rose-200 bg-rose-50 text-rose-700' },
     borrowing: { label: 'Đang mượn', className: 'border-indigo-200 bg-indigo-50 text-indigo-700' },
     loaned_out: { label: 'Đang cho đối tác mượn', className: 'border-cyan-200 bg-cyan-50 text-cyan-700' },
+    in_transit: { label: 'Đang vận chuyển', className: 'border-slate-200 bg-slate-100 text-slate-700' },
+    awaiting_installation: { label: 'Chờ lắp', className: 'border-slate-200 bg-slate-100 text-slate-700' },
+    inspection: { label: 'Chờ kiểm tra', className: 'border-slate-200 bg-slate-100 text-slate-700' },
     storage: { label: 'Lưu kho', className: 'border-slate-200 bg-slate-100 text-slate-700' },
     returned_to_partner: { label: 'Đã trả đối tác', className: 'border-slate-200 bg-slate-100 text-slate-600' },
 };

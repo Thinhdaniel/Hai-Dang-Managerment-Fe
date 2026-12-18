@@ -6,6 +6,7 @@ export enum AssetStatus {
     BORROWING = 'borrowing',
     LOANED_OUT = 'loaned_out',
     STORAGE = 'storage',
+    IN_TRANSIT='in_transit', AWAITING_INSTALLATION='awaiting_installation', INSPECTION='inspection',
     PENDING_DISPOSAL = 'pending_disposal',
     DISPOSED = 'disposed',
     RETURNED_TO_PARTNER = 'returned_to_partner',
@@ -211,6 +212,7 @@ export interface Asset {
     createdAt: string;
     updatedAt: string;
     hasOpenTransfer?: boolean;
+    pendingInstallTransferId?:string;
     disposalRecords?: AssetDisposalItem[];
     borrowingKit?: {
         batchId: string;
@@ -350,7 +352,19 @@ export interface MaintenanceReport {
 }
 
 // ===== TRANSFER (Điều chuyển) =====
+export type MovementAction='dispatch'|'receive'|'internal'|'resolve'|'report'|'return'|'close_unsent'|'install';
+export type Usage='storage'|'active'|'awaiting_installation'|'inspection'|'preserve'|'broken';
+export type Difference={reason:string;owner:string;dueAt:string;resolvedAt?:string;resolutionNote?:string};
+export type MoveLine={assetId:string;area?:string;usage?:Usage;issue?:Difference;check?:'manual'|'qr';parts?:{id:string;actual:number}[]};
+export type Movement={action:MovementAction;revision:number;requestId:string;lines:MoveLine[];person?:string;carrier?:string;note?:string;occurredAt?:string;images?:string[]};
+export type TransferRow={assetId:string;plantId?:string;area?:string;machineCode?:string;name?:string;serial?:string;legacyTagNumber?:string;
+status?:AssetStatus;batchCode?:string;sentAt?:string;receivedAt?:string;receivedBy?:string;receiveArea?:string;receiveStatus?:AssetStatus;finalStatus?:AssetStatus;closedAt?:string;installedAt?:string;issue?:Difference;
+kitParts?:{id:string;name:string;unit:string;quantity:number;actual?:number;final?:number}[]};
 export interface Transfer {
+    workflowVersion?:number;code?:string;revision?:number;expectedAt?:string;purpose?:string;sourceName?:string;destinationName?:string;
+    openAssetIds?:string[];unallocated?:{name:string;unit:string;quantity:number;batchCode:string}[];
+    progress?:{planned:number;sent:number;received:number;waiting:number;returned:number;unsentClosed:number;inTransit:number;issues:number;stage:string;internal:boolean};
+    events?:{requestId:string;actorName:string;action:string;occurredAt:string;recordedAt:string;person?:string;carrier?:string;note?:string;assetIds:string[];images?:string[];results?:MoveLine[]}[];
     id: string;
     assetId: string;
     asset?: Asset;
@@ -359,14 +373,7 @@ export interface Transfer {
     fromPlantId: string;
     fromPlant?: Plant;
     fromArea?: string;
-    sourceSnapshots?: {
-        assetId?: string;
-        plantId?: string;
-        area?: string;
-        machineCode?: string;
-        kitParts?: { name: string; unit: string; quantity: number }[];
-        name?: string;
-    }[];
+    sourceSnapshots?: TransferRow[];
     kitPartsConfirmed?: boolean;
     toPlantId: string;
     toPlant?: Plant;
@@ -391,6 +398,7 @@ export interface Transfer {
 }
 
 export interface CreateTransferPayload {
+    purpose?:string;expectedAt?:string;workflowVersion?:2;
     assetId?: string;
     assetIds?: string[];
     toPlantId: string;
@@ -401,6 +409,7 @@ export interface CreateTransferPayload {
 }
 
 export interface TransferFilter extends PaginationParams {
+    queue?:string;kind?:string;from?:string;to?:string;overdue?:boolean;
     search?: string;
     assetId?: string;
     fromPlantId?: string;
