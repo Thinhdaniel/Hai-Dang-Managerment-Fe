@@ -11,9 +11,6 @@
     overflow-wrap: anywhere;
     padding-bottom: 96px;
 }
-.tr-detail.is-preview {
-    padding-bottom: 16px;
-}
 .tr-between,
 .tr-tools,
 .tr-tabs,
@@ -42,7 +39,7 @@
     flex-wrap: wrap;
 }
 .tr-heading h1,
-.tr-detail h2 {
+.tr-detail h1 {
     font-size: 24px;
     line-height: 1.35;
     font-weight: 700;
@@ -54,10 +51,6 @@
     border: 1px solid var(--line);
     border-radius: 8px;
     overflow: clip;
-}
-.is-preview .tr-surface {
-    border: 0;
-    border-radius: 0;
 }
 .tr-page button:not(.ant-btn),
 .tr-fold {
@@ -186,19 +179,20 @@
 .tr-orders tbody tr:last-child td {
     border-bottom: none;
 }
-.tr-orders tbody tr:hover,
-.tr-current {
+.tr-orders tbody tr:hover {
     background: #f7faff;
 }
-.tr-name button:not(.ant-btn) {
+.tr-name a {
     display: flex;
+    color: inherit;
+    text-decoration: none;
     flex-direction: column-reverse;
     min-height: 44px;
     justify-content: center;
     gap: 2px;
     width: 100%;
 }
-.tr-name button:hover .tr-route,
+.tr-name a:hover .tr-route,
 .tr-detail a.tr-code,
 .tr-back {
     color: #135cbb;
@@ -319,7 +313,7 @@
     padding: 20px;
     position: relative;
 }
-.tr-detail h2 {
+.tr-detail h1 {
     margin: 8px 0;
 }
 .tr-meta {
@@ -350,6 +344,46 @@
 }
 .tr-secondary {
     display: none;
+}
+@container (min-width: 751px) {
+    .tr-overview {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        column-gap: 24px;
+        padding: 24px;
+    }
+    .tr-overview > .tr-between {
+        justify-content: flex-start;
+    }
+    .tr-overview > :not(.tr-actions) {
+        grid-column: 1;
+    }
+    .tr-overview > .tr-summary {
+        grid-column: 1/-1;
+    }
+    .tr-overview .tr-actions {
+        grid-area: 1/2/4/3;
+        margin-top: 0;
+    }
+    .tr-actions .ant-btn-primary {
+        min-height: 44px;
+        padding-inline: 20px;
+        font-size: 15px;
+    }
+    .tr-detail .tr-machine,
+    .tr-detail .tr-band,
+    .tr-detail .tr-fold,
+    .tr-detail .tr-surface > details {
+        padding-inline: 24px;
+    }
+    .tr-detail .tr-machine b {
+        font-size: 16px;
+    }
+    .tr-detail .tr-code,
+    .tr-detail small,
+    .tr-detail .tr-meta {
+        font-size: 14px;
+    }
 }
 .tr-band {
     padding: 3px 20px;
@@ -562,7 +596,7 @@
         grid-column: 1/-1;
         grid-row: 1/3;
     }
-    .tr-name button:not(.ant-btn) {
+    .tr-name a {
         flex-direction: column;
         gap: 8px;
     }
@@ -655,8 +689,8 @@
     .tr-machine {
         padding: 15px;
     }
-    .tr-detail h2,
-    .tr-detail h2 .tr-route {
+    .tr-detail h1,
+    .tr-detail h1 .tr-route {
         font-size: 19px;
     }
     .tr-detail .tr-band,

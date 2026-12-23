@@ -86,10 +86,16 @@ export const PAGE_META: PageMeta[] = [
     },
     {
         path: '/transfers',
-        title: 'Điều Chuyển Thiết Bị',
+        title: 'Điều chuyển máy',
         subtitle: 'Kiểm soát luồng di chuyển thiết bị giữa các cơ sở và khu vực.',
         breadcrumbs: ['Dashboard', 'Điều chuyển'],
         searchPlaceholder: 'Tìm theo mã lệnh, tên máy, tuyến chuyển...',
+    },
+    {
+        path: '/transfers/:id',
+        title: 'Lệnh điều chuyển',
+        breadcrumbs: ['Dashboard', 'Điều chuyển', 'Chi tiết lệnh'],
+        searchPlaceholder: 'Tìm theo mã máy, số thẻ, serial...',
     },
     {
         path: '/borrowings',

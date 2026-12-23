@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
-import { App, Button, Drawer, Pagination, Select, Spin, Input, Grid, Empty, Dropdown, Tooltip } from 'antd';
+import { App, Button, Drawer, Pagination, Select, Spin, Input, Empty, Dropdown, Tooltip } from 'antd';
 import {
     MessageSquare,
     ScanQrCode,
@@ -26,7 +26,6 @@ import dayjs from 'dayjs';
 import '../components/transfer/movement.css';
 import '../components/transfer/orders.css';
 import { RouteTitle, Received, OrderBadge } from '../components/transfer/OrderSummary';
-import TransferWorkspace from '../components/transfer/TransferWorkspace';
 import MovementPanel from '../components/transfer/MovementPanel';
 
 const Create = lazy(() => import('../components/transfer/TransferModal'));
@@ -80,27 +79,16 @@ export default function TransferList() {
         },
     });
 
-    const [selected, preview] = useState<string>();
     const [task, start] = useState<{ order: Transfer; action: MovementAction }>();
     const working = useQuery({
         queryKey: ['transfer', task?.order.id],
         queryFn: () => transferService.getById(task!.order.id),
         enabled: !!task,
     });
-    const wide = Grid.useBreakpoint().lg;
-    const detail = useQuery({
-        queryKey: ['transfer', selected],
-        queryFn: () => transferService.getById(selected!),
-        enabled: !!selected,
-    });
     const url = (id: string) => '/transfers/' + id + '?back=' + encodeURIComponent('?' + params.toString());
     const filtered = ['fromPlantId', 'toPlantId', 'kind', 'overdue', 'status', 'from', 'to'].filter((k) =>
         params.has(k)
     ).length;
-    const openOrder = (t: Transfer) => {
-        if (wide && t.workflowVersion === 2) preview(t.id);
-        else navigate(url(t.id));
-    };
     const tabs = Object.entries(queues);
     return (
         <main className='tr-page'>
@@ -243,12 +231,12 @@ export default function TransferList() {
                                 const late = isOverdue(t, now);
                                 const key = code(t);
                                 return (
-                                    <tr key={t.id} className={selected === t.id ? 'tr-current' : ''}>
+                                    <tr key={t.id}>
                                         <td className='tr-name'>
-                                            <button onClick={() => openOrder(t)}>
+                                            <Link to={url(t.id)}>
                                                 <span className='tr-code'>{key}</span>
                                                 <RouteTitle order={t} />
-                                            </button>
+                                            </Link>
                                         </td>
                                         <td className={'tr-date' + (late ? ' tr-late' : '')}>
                                             {t.expectedAt ? (
@@ -276,7 +264,7 @@ export default function TransferList() {
                                                     className={action ? 'tr-ready' : ''}
                                                     type={action ? 'primary' : 'default'}
                                                     onClick={() =>
-                                                        action ? start({ order: t, action }) : openOrder(t)
+                                                        action ? start({ order: t, action }) : navigate(url(t.id))
                                                     }
                                                 >
                                                     {action
@@ -327,31 +315,6 @@ export default function TransferList() {
                     onChange={(n) => change({ page: String(n) })}
                 />
             </div>
-            <Drawer
-                open={!!selected}
-                destroyOnHidden
-                size={640}
-                onClose={() => preview(undefined)}
-                title='Chi tiết điều chuyển'
-                extra={
-                    selected && (
-                        <Link to={url(selected)} className='tr-back'>
-                            Mở rộng <ExternalLink size={16} />
-                        </Link>
-                    )
-                }
-                styles={{ body: { padding: 0 } }}
-            >
-                {detail.isLoading ? (
-                    <div className='tr-empty'>
-                        <Spin />
-                    </div>
-                ) : detail.isError ? (
-                    <Button onClick={() => detail.refetch()}>Không tải được lệnh · Thử lại</Button>
-                ) : (
-                    detail.data?.progress && <TransferWorkspace key={selected} order={detail.data} embedded />
-                )}
-            </Drawer>
             {task && (
                 <MovementPanel
                     order={

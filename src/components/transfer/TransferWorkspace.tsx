@@ -42,13 +42,13 @@ const names: Record<string, string> = {
     reject: 'Từ chối',
     cancel: 'Hủy lệnh',
 };
-export default function TransferWorkspace({ order: t, embedded = false }: { order: Transfer; embedded?: boolean }) {
+export default function TransferWorkspace({ order: t }: { order: Transfer }) {
     const { user } = useAuth(),
         { message, modal } = App.useApp(),
         client = useQueryClient();
     const late = isOverdue(t, useTransferClock());
     const [params] = useSearchParams(),
-        focus = embedded ? undefined : params.get('asset') || undefined;
+        focus = params.get('asset') || undefined;
     const p = t.progress!,
         allowed = choices(t, user);
     const rows = t.sourceSnapshots || [],
@@ -61,7 +61,7 @@ export default function TransferWorkspace({ order: t, embedded = false }: { orde
                 t.assets?.some((m) => m.id === focus && m.pendingInstallTransferId === t.id && !m.hasOpenTransfer)
         );
     const [action, open] = useState<MovementAction | undefined>(() =>
-        hasInstall ? 'install' : !embedded && params.has('work') ? allowed[0] : undefined
+        hasInstall ? 'install' : params.has('work') ? allowed[0] : undefined
     );
     const [search, find] = useState(''),
         [filter, choose] = useState('current'),
@@ -153,31 +153,23 @@ export default function TransferWorkspace({ order: t, embedded = false }: { orde
                         : 'Máy trong lệnh'
               : 'Máy trong lệnh';
     return (
-        <div
-            className={
-                'tr-detail' +
-                (shown.length === 1 && filter === 'current' && !search ? ' single' : '') +
-                (embedded ? ' is-preview' : '')
-            }
-        >
-            {!embedded && (
-                <Link
-                    className='tr-back'
-                    to={'/transfers' + (params.get('back')?.startsWith('?') ? params.get('back') : '')}
-                >
-                    <ArrowLeft size={17} />
-                    Điều chuyển máy
-                </Link>
-            )}
+        <main className={shown.length === 1 && filter === 'current' && !search ? 'tr-detail single' : 'tr-detail'}>
+            <Link
+                className='tr-back'
+                to={'/transfers' + (params.get('back')?.startsWith('?') ? params.get('back') : '')}
+            >
+                <ArrowLeft size={17} />
+                Điều chuyển máy
+            </Link>
             <div className='tr-surface'>
                 <div className='tr-overview'>
                     <div className='tr-between'>
                         <strong className='tr-code'>{code(t)}</strong>
                         <OrderBadge order={t} />
                     </div>
-                    <h2>
+                    <h1>
                         <RouteTitle order={t} />
-                    </h2>
+                    </h1>
                     <div className='tr-meta'>
                         <Truck size={16} />
                         Đã xuất {p.sent}/{p.planned} máy <span>·</span>{' '}
@@ -439,6 +431,6 @@ export default function TransferWorkspace({ order: t, embedded = false }: { orde
             {action && (
                 <MovementPanel key={action} action={action} order={t} focus={focus} onClose={() => open(undefined)} />
             )}
-        </div>
+        </main>
     );
 }
