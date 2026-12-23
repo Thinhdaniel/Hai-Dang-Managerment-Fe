@@ -7,7 +7,7 @@ import { useAuth } from '../../core/contexts/AuthContext';
 import { transferService } from '../../core/services/transfer.service';
 import { resolveAssetByScan } from '../../core/lib/qrScan';
 import { uploadToCloudinary } from './HandoverModal';
-import { actions, code, eligible, globalRole, technical, usages } from './workflow';
+import { actions, code, eligible, globalRole, technical, outstanding, routeNames, usages } from './workflow';
 import type { Movement, MovementAction, TransferRow, Transfer, Usage } from '../../core/types';
 import './movement.css';
 
@@ -55,7 +55,7 @@ export default function MovementPanel({
         client = useQueryClient(),
         { message, modal } = App.useApp();
     const rows = (t.sourceSnapshots || []).filter((r) => eligible(r, a));
-    const key = ['tr-draft', user?.id, t.id, a].join(':');
+    const key = ['tr-draft', user?.id, t.id, a, ...(focus ? [focus] : [])].join(':');
     const isReceipt = a === 'receive' || a === 'internal',
         inspect = isReceipt || a === 'resolve';
     const needsArea = isReceipt || a === 'return',
@@ -70,8 +70,13 @@ export default function MovementPanel({
         due: '',
         usage: technical(r) ? 'preserve' : undefined,
     });
+    const simpleAction = isReceipt || a === 'dispatch';
+    const only = focus
+        ? rows.find((r) => r.assetId === focus)
+        : simpleAction && rows.length === 1
+          ? rows[0]
+          : undefined;
     const [batch, set] = useState<Batch>(() => {
-        const only = rows.find((r) => r.assetId === focus);
         return restore(key, {
             items: only ? { [only.assetId]: fresh(only) } : {},
             person: user?.name || '',
@@ -93,8 +98,10 @@ export default function MovementPanel({
     const [page, paginate] = useState(0),
         scroll = useRef<HTMLDivElement>(null),
         lock = useRef(false);
-    const stale = batch.revision !== t.revision;
+    const stale = batch.revision !== (t.revision || 0);
+    const dirty = useRef(false);
     const change = (p: Partial<Batch>) => {
+        dirty.current = true;
         set((old) => ({ ...old, ...p }));
         alert('');
     };
@@ -112,22 +119,46 @@ export default function MovementPanel({
         [r.machineCode, r.serial, r.name, r.legacyTagNumber].some((x) => norm(x).includes(norm(search)))
     );
     const count = selected.length;
+    const ordinary = (r: TransferRow) =>
+        !technical(r) && !outstanding(r) && !r.kitParts?.length && (!items[r.assetId] || !issue(r, items[r.assetId]));
+    const group = selected.filter(ordinary);
+    const candidates = visible.filter((r) => ordinary(r) && !items[r.assetId]);
+    const shared = isReceipt && group.length > 1;
+    const pageRows = visible.slice(page * 10, page * 10 + 10);
+    const quick =
+        simpleAction &&
+        count === 1 &&
+        group.length === 1 &&
+        !batch.when &&
+        !batch.images.length &&
+        !batch.carrier &&
+        (!batch.note.trim() || needsNote) &&
+        pageRows.includes(group[0]);
+    const setGroup = (patch: Partial<Draft>) =>
+        change({
+            items: {
+                ...items,
+                ...Object.fromEntries(group.map((r) => [r.assetId, { ...items[r.assetId], ...patch }])),
+            },
+        });
+    const common = (k: 'area' | 'usage') =>
+        group.every((r) => items[r.assetId][k] === items[group[0].assetId][k]) ? items[group[0].assetId][k] || '' : '';
     useEffect(() => {
         try {
-            sessionStorage.setItem(key, JSON.stringify(batch));
+            if (dirty.current || pending) sessionStorage.setItem(key, JSON.stringify(batch));
         } catch {
             alert('Không thể lưu nháp trên thiết bị này.');
         }
     }, [batch, key]);
     function close() {
         if (busy) return;
-        if (count || pending || batch.images.length)
+        if (dirty.current || pending || batch.images.length)
             modal.confirm({
                 zIndex: 10021,
-                title: 'Rời phiên kiểm?',
-                content: 'Nháp được giữ trong tab này đến khi đăng xuất.',
+                title: 'Đóng màn hình giao nhận?',
+                content: 'Các thay đổi chưa gửi sẽ được giữ trong tab này.',
                 okText: 'Giữ nháp và thoát',
-                cancelText: 'Tiếp tục kiểm',
+                cancelText: 'Tiếp tục',
                 onOk: onClose,
             });
         else onClose();
@@ -172,7 +203,7 @@ export default function MovementPanel({
         }
     }
     function check() {
-        if (!count) return 'Chọn máy đã đối chiếu.';
+        if (!count) return 'Chọn ít nhất một máy.';
         if (needsPerson && !batch.person.trim()) return 'Nhập người giao nhận thực tế.';
         if ((needsNote || (batch.when && Date.parse(batch.when) < Date.now() - 300000)) && !batch.note.trim())
             return 'Ghi rõ lý do xác nhận thay, nhập bù hoặc xử lý.';
@@ -187,7 +218,7 @@ export default function MovementPanel({
                     (p) => d.counts[p.id] == null || !Number.isInteger(d.counts[p.id]) || d.counts[p.id]! < 0
                 )
             )
-                return prefix + 'kiểm đủ số linh kiện.';
+                return prefix + 'nhập số linh kiện thực nhận.';
             if (inspect && !d.usage) return prefix + 'chọn tình trạng sử dụng.';
             if (issue(r, d) && (!d.reason.trim() || !d.owner.trim() || !d.due))
                 return prefix + 'bổ sung lý do, người theo dõi và hạn xử lý.';
@@ -259,6 +290,7 @@ export default function MovementPanel({
                     return;
                 }
                 client.setQueryData(['transfer', t.id], latest);
+                void client.invalidateQueries({ queryKey: ['transfers'] });
                 change({ pending: undefined });
                 preview(false);
                 alert(err instanceof Error ? err.message : 'Chưa ghi nhận. Kiểm tra dữ liệu và thử lại.');
@@ -276,7 +308,42 @@ export default function MovementPanel({
         alert('');
         scroll.current?.scrollTo(0, 0);
     };
-    const displayed = review ? selected : visible.slice(page * 10, page * 10 + 10);
+    const displayed = review ? selected : pageRows;
+    const fields = (r: TransferRow, d: Draft) => (
+        <div className='hd-pair'>
+            {needsArea && (
+                <label>
+                    Khu vực nhận
+                    <input maxLength={150} value={d.area} onChange={(e) => edit(r.assetId, { area: e.target.value })} />
+                </label>
+            )}
+            {inspect && (
+                <label>
+                    Sử dụng
+                    <select
+                        disabled={technical(r)}
+                        value={d.usage || ''}
+                        onChange={(e) => edit(r.assetId, { usage: e.target.value as Usage })}
+                    >
+                        <option value=''>Chọn trạng thái</option>
+                        {Object.entries(usages)
+                            .filter(([k]) => (technical(r) ? k === 'preserve' : k !== 'preserve'))
+                            .map(([k, v]) => (
+                                <option key={k} value={k}>
+                                    {v}
+                                </option>
+                            ))}
+                    </select>
+                </label>
+            )}
+        </div>
+    );
+    const note = (
+        <label>
+            {needsNote ? 'Lý do xử lý / xác nhận thay *' : batch.when ? 'Ghi chú / lý do nhập bù' : 'Ghi chú'}
+            <textarea value={batch.note} onChange={(e) => change({ note: e.target.value })} />
+        </label>
+    );
     return (
         <Modal
             open
@@ -309,9 +376,7 @@ export default function MovementPanel({
                 </header>
                 <div ref={scroll} className='hd-scroll'>
                     <section>
-                        <h3>
-                            {t.sourceName} → {t.destinationName}
-                        </h3>
+                        <h3>{routeNames(t).join(' → ')}</h3>
                         <b>
                             {isReceipt
                                 ? 'Đã nhận ' +
@@ -338,6 +403,8 @@ export default function MovementPanel({
                                         revision: t.revision,
                                         items: Object.fromEntries(selected.map((r) => [r.assetId, items[r.assetId]])),
                                     });
+                                    paginate(0);
+                                    find('');
                                     flip(false);
                                 }}
                             >
@@ -345,7 +412,7 @@ export default function MovementPanel({
                             </Button>
                         </section>
                     )}
-                    {!review && (
+                    {!review && (rows.length > 1 || !!search) && (
                         <section>
                             <div className='hd-flex'>
                                 <input
@@ -357,7 +424,7 @@ export default function MovementPanel({
                                         paginate(0);
                                     }}
                                 />
-                                <button aria-label='Quét QR' onClick={() => scan(!camera)}>
+                                <button aria-label='Quét QR' title='Quét QR (tùy chọn)' onClick={() => scan(!camera)}>
                                     <ScanQrCode />
                                 </button>
                             </div>
@@ -367,40 +434,54 @@ export default function MovementPanel({
                                 </Suspense>
                             )}
                             <small>
-                                Đã kiểm {count} · Chưa kiểm {rows.length - count} · Chưa lưu
+                                Đã chọn {count}/{rows.length} máy{search && ' · Tìm thấy ' + visible.length}
                             </small>
-                            {isReceipt && count > 1 && (
+                            {simpleAction && !focus && candidates.length > 0 && visible.length > 1 && (
                                 <button
-                                    onClick={() => {
-                                        const base = selected.find(
-                                            (r) =>
-                                                !technical(r) &&
-                                                !r.kitParts?.length &&
-                                                items[r.assetId].usage &&
-                                                !issue(r, items[r.assetId])
-                                        );
-                                        if (!base) return alert('Chọn trạng thái cho một máy thường trước.');
-                                        const b = items[base.assetId],
-                                            next = { ...items };
-                                        let n = 0;
-                                        selected.forEach((r) => {
-                                            if (!technical(r) && !r.kitParts?.length && !issue(r, next[r.assetId])) {
-                                                next[r.assetId] = { ...next[r.assetId], usage: b.usage, area: b.area };
-                                                n++;
-                                            }
-                                        });
-                                        change({ items: next });
-                                        alert(
-                                            'Áp dụng ' +
-                                                n +
-                                                ' máy. Bỏ qua ' +
-                                                (count - n) +
-                                                ' bộ, máy lỗi hoặc có chênh lệch.'
-                                        );
-                                    }}
+                                    onClick={() =>
+                                        change({
+                                            items: {
+                                                ...items,
+                                                ...Object.fromEntries(candidates.map((r) => [r.assetId, fresh(r)])),
+                                            },
+                                        })
+                                    }
                                 >
-                                    Dùng thiết lập máy thường đầu tiên cho nhóm đã kiểm
+                                    {count ? 'Chọn thêm ' : 'Chọn '}
+                                    {candidates.length} máy thường{search ? ' khớp tìm kiếm' : ''}
                                 </button>
+                            )}
+                            {shared && (
+                                <div className='hd-shared'>
+                                    <b>Nhận chung · {group.length} máy thường</b>
+                                    <div className='hd-pair'>
+                                        <label>
+                                            Khu vực nhận
+                                            <input
+                                                value={common('area')}
+                                                placeholder='Nhập khu vực chung'
+                                                maxLength={150}
+                                                onChange={(e) => setGroup({ area: e.target.value })}
+                                            />
+                                        </label>
+                                        <label>
+                                            Sử dụng
+                                            <select
+                                                value={common('usage')}
+                                                onChange={(e) => setGroup({ usage: e.target.value as Usage })}
+                                            >
+                                                <option value=''>Chọn trạng thái chung</option>
+                                                {Object.entries(usages)
+                                                    .filter(([k]) => k !== 'preserve')
+                                                    .map(([k, v]) => (
+                                                        <option key={k} value={k}>
+                                                            {v}
+                                                        </option>
+                                                    ))}
+                                            </select>
+                                        </label>
+                                    </div>
+                                </div>
                             )}
                         </section>
                     )}
@@ -416,15 +497,17 @@ export default function MovementPanel({
                                         {r.name} {r.legacyTagNumber && '· Thẻ ' + r.legacyTagNumber}
                                     </b>
                                     {!review ? (
-                                        <button aria-pressed={!!d} onClick={() => toggle(r)}>
-                                            {d ? (
-                                                <>
-                                                    <Check size={17} /> Bỏ chọn
-                                                </>
-                                            ) : (
-                                                'Đã kiểm'
-                                            )}
-                                        </button>
+                                        (!only || !d || rows.length > 1) && (
+                                            <button aria-pressed={!!d} onClick={() => toggle(r)}>
+                                                {d ? (
+                                                    <>
+                                                        <Check size={17} /> Bỏ chọn
+                                                    </>
+                                                ) : (
+                                                    'Chọn máy'
+                                                )}
+                                            </button>
+                                        )
                                     ) : (
                                         <button
                                             disabled={!!pending || busy}
@@ -449,7 +532,7 @@ export default function MovementPanel({
                                 )}
                                 {d && (
                                     <>
-                                        <small>{d.check === 'qr' ? 'Đã quét QR' : 'Kiểm thủ công'} · Chưa lưu</small>
+                                        {d.check === 'qr' && <small>Đã quét QR</small>}
                                         {review ? (
                                             <p>
                                                 {needsArea && d.area} {inspect && d.usage && usages[d.usage]}{' '}
@@ -461,42 +544,16 @@ export default function MovementPanel({
                                                         ' / ' +
                                                         dayjs(d.due).format('HH:mm DD/MM/YYYY')}
                                             </p>
+                                        ) : shared && ordinary(r) ? (
+                                            <details>
+                                                <summary>
+                                                    {d.area || 'Chưa có khu vực'} ·{' '}
+                                                    {d.usage ? usages[d.usage] : 'Chưa chọn trạng thái'} · Sửa riêng
+                                                </summary>
+                                                {fields(r, d)}
+                                            </details>
                                         ) : (
-                                            <div className='hd-pair'>
-                                                {needsArea && (
-                                                    <label>
-                                                        Khu vực nhận
-                                                        <input
-                                                            maxLength={150}
-                                                            value={d.area}
-                                                            onChange={(e) => edit(r.assetId, { area: e.target.value })}
-                                                        />
-                                                    </label>
-                                                )}
-                                                {inspect && (
-                                                    <label>
-                                                        Sử dụng
-                                                        <select
-                                                            disabled={technical(r)}
-                                                            value={d.usage || ''}
-                                                            onChange={(e) =>
-                                                                edit(r.assetId, { usage: e.target.value as Usage })
-                                                            }
-                                                        >
-                                                            <option value=''>Chọn trạng thái</option>
-                                                            {Object.entries(usages)
-                                                                .filter(([k]) =>
-                                                                    technical(r) ? k === 'preserve' : k !== 'preserve'
-                                                                )
-                                                                .map(([k, v]) => (
-                                                                    <option key={k} value={k}>
-                                                                        {v}
-                                                                    </option>
-                                                                ))}
-                                                        </select>
-                                                    </label>
-                                                )}
-                                            </div>
+                                            fields(r, d)
                                         )}
                                         {inspect && technical(r) && (
                                             <p>Máy hỏng hoặc đang bảo trì, không tự chuyển sang hoạt động.</p>
@@ -581,9 +638,12 @@ export default function MovementPanel({
                                             </>
                                         )}
                                         {!review && (isReceipt || a === 'report') && (
-                                            <>
+                                            <details open={issue(r, d) || false}>
+                                                <summary>
+                                                    {issue(r, d) ? 'Thông tin chênh lệch' : 'Báo chênh lệch'}
+                                                </summary>
                                                 <label>
-                                                    {issue(r, d) ? 'Lý do chênh lệch' : 'Báo chênh lệch (nếu có)'}
+                                                    Lý do chênh lệch
                                                     <input
                                                         value={d.reason}
                                                         onChange={(e) => edit(r.assetId, { reason: e.target.value })}
@@ -612,7 +672,7 @@ export default function MovementPanel({
                                                         </label>
                                                     </>
                                                 )}
-                                            </>
+                                            </details>
                                         )}
                                     </>
                                 )}
@@ -663,55 +723,60 @@ export default function MovementPanel({
                                         />
                                     </label>
                                 )}
-                                {a === 'dispatch' && (
+                                {needsNote && note}
+                                <details>
+                                    <summary>
+                                        Thời điểm, ảnh{!needsNote ? ' và ghi chú' : ''}
+                                        {batch.when ? ' · ' + dayjs(batch.when).format('HH:mm DD/MM') : ''}
+                                        {batch.images.length ? ' · ' + batch.images.length + ' ảnh' : ''}
+                                    </summary>
+                                    {a === 'dispatch' && (
+                                        <label>
+                                            Người vận chuyển
+                                            <input
+                                                value={batch.carrier}
+                                                onChange={(e) => change({ carrier: e.target.value })}
+                                            />
+                                        </label>
+                                    )}
                                     <label>
-                                        Người vận chuyển
+                                        Thời điểm thực tế (mặc định hiện tại)
                                         <input
-                                            value={batch.carrier}
-                                            onChange={(e) => change({ carrier: e.target.value })}
+                                            type='datetime-local'
+                                            value={batch.when}
+                                            onChange={(e) => change({ when: e.target.value })}
                                         />
                                     </label>
-                                )}
-                                <label>
-                                    Thời điểm thực tế (mặc định hiện tại)
-                                    <input
-                                        type='datetime-local'
-                                        value={batch.when}
-                                        onChange={(e) => change({ when: e.target.value })}
-                                    />
-                                </label>
-                                <label>
-                                    {needsNote ? 'Lý do xử lý / xác nhận thay *' : 'Ghi chú'}
-                                    <textarea value={batch.note} onChange={(e) => change({ note: e.target.value })} />
-                                </label>
-                                {batch.images.length < 3 && (
-                                    <label className='hd-camera'>
-                                        <Camera size={18} /> Thêm ảnh ({batch.images.length}/3)
-                                        <input
-                                            disabled={busy}
-                                            type='file'
-                                            accept='image/*'
-                                            onChange={(e) => {
-                                                const file = e.target.files?.[0];
-                                                if (file) void upload(file);
-                                                e.target.value = '';
-                                            }}
-                                        />
-                                    </label>
-                                )}
-                                {failed && (
-                                    <>
-                                        <button onClick={() => upload(failed)}>Thử lại ảnh</button>
-                                        <button
-                                            onClick={() => {
-                                                retry(undefined);
-                                                alert('');
-                                            }}
-                                        >
-                                            Bỏ ảnh
-                                        </button>
-                                    </>
-                                )}
+                                    {!needsNote && note}
+                                    {batch.images.length < 3 && (
+                                        <label className='hd-camera'>
+                                            <Camera size={18} /> Thêm ảnh ({batch.images.length}/3)
+                                            <input
+                                                disabled={busy}
+                                                type='file'
+                                                accept='image/*'
+                                                onChange={(e) => {
+                                                    const file = e.target.files?.[0];
+                                                    if (file) void upload(file);
+                                                    e.target.value = '';
+                                                }}
+                                            />
+                                        </label>
+                                    )}
+                                    {failed && (
+                                        <>
+                                            <button onClick={() => upload(failed)}>Thử lại ảnh</button>
+                                            <button
+                                                onClick={() => {
+                                                    retry(undefined);
+                                                    alert('');
+                                                }}
+                                            >
+                                                Bỏ ảnh
+                                            </button>
+                                        </>
+                                    )}
+                                </details>
                             </>
                         )}
                         {batch.images.map((src, i) => (
@@ -737,20 +802,27 @@ export default function MovementPanel({
                             if (review) return void submit();
                             const err = check();
                             if (err) return alert(err);
+                            if (quick) return void submit();
                             flip(true);
                         }}
                     >
                         {pending
                             ? 'Đối chiếu lần gửi trước'
-                            : review
+                            : review || quick
                               ? (a === 'receive'
                                     ? selected.some((r) => issue(r, items[r.assetId]))
                                         ? 'Nhận kèm chênh lệch · '
                                         : 'Xác nhận đã nhận '
-                                    : actions[a] + ' · ') +
+                                    : a === 'dispatch'
+                                      ? 'Xác nhận xuất '
+                                      : a === 'internal'
+                                        ? 'Xác nhận bàn giao '
+                                        : actions[a] + ' · ') +
                                 count +
                                 ' máy'
-                              : 'Xem lại ' + count + ' máy'}
+                              : count
+                                ? 'Xem lại ' + count + ' máy'
+                                : 'Chọn máy để tiếp tục'}
                     </Button>
                 </footer>
             </div>

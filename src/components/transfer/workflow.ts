@@ -60,3 +60,48 @@ export function choices(t: Transfer, u: User | null | undefined) {
     if (globalRole(u) && t.progress?.sent) result.push('close_unsent');
     return result.filter((a) => t.sourceSnapshots?.some((r) => eligible(r, a)));
 }
+export function routeNames(order: Transfer) {
+    const concise = (name: string) => name.replace(/^cơ sở\s+(?=\p{L})/iu, '');
+    const source = concise(order.sourceName || order.fromPlant?.name || 'Chưa rõ nơi đi');
+    const target = concise(order.destinationName || order.toPlant?.name || 'Chưa rõ nơi nhận');
+    if (order.fromPlantId === order.toPlantId && order.fromArea && order.toArea)
+        return [order.fromArea, order.toArea + ' · ' + target];
+    return [source, target];
+}
+
+export function pendingText(t: Transfer) {
+    const p = t.progress;
+    if (!p || t.workflowVersion !== 2) return t.toArea || 'Lệnh cũ';
+    if (t.status === 'rejected' || t.status === 'cancelled') return t.rejectReason || t.cancelReason || 'Đã đóng';
+    if (t.status === 'pending') return 'Chưa xuất máy';
+    const info: string[] = [];
+    const problem = t.sourceSnapshots?.find(outstanding);
+    if (p.issues) info.push(problem?.issue?.reason || p.issues + ' chênh lệch');
+    if (p.inTransit) info.push(p.inTransit + ' máy đang đi');
+    if (p.waiting) info.push(p.waiting + (p.internal ? ' chờ bàn giao' : ' chờ xuất'));
+    if (p.returned) info.push(p.returned + ' hoàn về');
+    if (p.unsentClosed) info.push(p.unsentClosed + ' không xuất');
+    return info.join(' · ') || 'Đã nhận đủ';
+}
+export function actionLabel(t: Transfer, a: MovementAction) {
+    const n = t.sourceSnapshots?.filter((r) => eligible(r, a)).length;
+    return n && ['receive', 'dispatch', 'internal'].includes(a)
+        ? { receive: 'Nhận', dispatch: 'Xuất', internal: 'Bàn giao' }[a as 'receive' | 'dispatch' | 'internal'] +
+              ' ' +
+              n +
+              ' máy'
+        : actions[a];
+}
+export function stageLabel(t: Transfer) {
+    const key = t.progress?.stage || t.status;
+    return (
+        (
+            { ready: 'Chờ xuất', in_transit: 'Đang đi', internal: 'Chờ bàn giao', discrepancy: 'Chênh lệch' } as Record<
+                string,
+                string
+            >
+        )[key] ||
+        stages[key] ||
+        'Đã duyệt'
+    );
+}

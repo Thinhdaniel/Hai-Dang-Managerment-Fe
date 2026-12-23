@@ -1,14 +1,37 @@
 import { useState } from 'react';
+import { isOverdue, useTransferClock } from './useTransferClock';
 import { Link, useSearchParams } from 'react-router-dom';
-import { App, Button, Image, Input, Pagination, Tag } from 'antd';
-import { ArrowLeft, ArrowRight, FileSpreadsheet, ScanQrCode } from 'lucide-react';
+import { App, Button, Image, Input, Pagination } from 'antd';
+import {
+    ArrowLeft,
+    FileSpreadsheet,
+    PackageCheck,
+    ChevronDown,
+    History,
+    Files,
+    Truck,
+    Info,
+    Search,
+} from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { useAuth } from '../../core/contexts/AuthContext';
 import { transferService } from '../../core/services/transfer.service';
 import type { Transfer, MovementAction } from '../../core/types';
 import { ASSET_STATUS_LABEL } from '../../core/constants';
-import { actions, choices, code, globalRole, operates, outstanding, stages } from './workflow';
+import {
+    actions,
+    choices,
+    code,
+    globalRole,
+    operates,
+    outstanding,
+    stages,
+    actionLabel,
+    pendingText,
+} from './workflow';
+import { RouteTitle, OrderBadge, Received } from './OrderSummary';
+import './orders.css';
 import MovementPanel from './MovementPanel';
 
 const dt = (v?: string) => (v ? dayjs(v).format('HH:mm · DD/MM/YYYY') : 'Chưa ghi');
@@ -19,12 +42,13 @@ const names: Record<string, string> = {
     reject: 'Từ chối',
     cancel: 'Hủy lệnh',
 };
-export default function TransferWorkspace({ order: t }: { order: Transfer }) {
+export default function TransferWorkspace({ order: t, embedded = false }: { order: Transfer; embedded?: boolean }) {
     const { user } = useAuth(),
         { message, modal } = App.useApp(),
         client = useQueryClient();
+    const late = isOverdue(t, useTransferClock());
     const [params] = useSearchParams(),
-        focus = params.get('asset') || undefined;
+        focus = embedded ? undefined : params.get('asset') || undefined;
     const p = t.progress!,
         allowed = choices(t, user);
     const rows = t.sourceSnapshots || [],
@@ -37,18 +61,23 @@ export default function TransferWorkspace({ order: t }: { order: Transfer }) {
                 t.assets?.some((m) => m.id === focus && m.pendingInstallTransferId === t.id && !m.hasOpenTransfer)
         );
     const [action, open] = useState<MovementAction | undefined>(() =>
-        hasInstall ? 'install' : params.has('work') ? allowed[0] : undefined
+        hasInstall ? 'install' : !embedded && params.has('work') ? allowed[0] : undefined
     );
     const [search, find] = useState(''),
-        [filter, choose] = useState('all'),
+        [filter, choose] = useState('current'),
         [page, setPage] = useState(1);
-    const shown = rows
+    const remaining = rows.filter((r) => !r.closedAt && (!r.receivedAt || outstanding(r)));
+    const current = remaining.length && remaining.length < rows.length ? remaining : rows;
+    const filtered = filter === 'current' && !search ? current : rows;
+    const shown = filtered
         .filter(
             (r) =>
-                [r.name, r.machineCode, r.legacyTagNumber, r.serial].some((x) =>
-                    x?.toLowerCase().includes(search.trim().toLowerCase())
-                ) &&
-                (filter === 'all' ||
+                (!search ||
+                    [r.name, r.machineCode, r.legacyTagNumber, r.serial].some((x) =>
+                        x?.toLowerCase().includes(search.trim().toLowerCase())
+                    )) &&
+                (filter === 'current' ||
+                    filter === 'all' ||
                     (filter === 'issue'
                         ? outstanding(r)
                         : filter === 'received'
@@ -57,9 +86,22 @@ export default function TransferWorkspace({ order: t }: { order: Transfer }) {
         )
         .sort(
             (a, b) =>
-                Number((!!a.receivedAt && !outstanding(a)) || !!a.closedAt) -
-                Number((!!b.receivedAt && !outstanding(b)) || !!b.closedAt)
+                Number(!!a.closedAt || (!!a.receivedAt && !outstanding(a))) -
+                Number(!!b.closedAt || (!!b.receivedAt && !outstanding(b)))
         );
+    const activePage = Math.min(page, Math.max(1, Math.ceil(shown.length / 10)));
+    const [queryOpen, setQueryOpen] = useState(false);
+    const [exporting, setExporting] = useState(false);
+    const exportSheet = async () => {
+        setExporting(true);
+        try {
+            await transferService.exportStockOutXlsx(t.id, code(t));
+        } catch {
+            message.error('Không tải được phiếu xuất kho.');
+        } finally {
+            setExporting(false);
+        }
+    };
     function decide(k: 'approve' | 'reject' | 'cancel') {
         let reason = '';
         modal.confirm({
@@ -84,110 +126,96 @@ export default function TransferWorkspace({ order: t }: { order: Transfer }) {
             },
         });
     }
-    const track = [
-        ['create', 'Tạo lệnh'],
-        ['approve', 'Duyệt lệnh'],
-        ['dispatch', 'Đã xuất ' + p.sent + '/' + p.planned],
-        ['receive', 'Đã nhận ' + p.received + '/' + p.planned],
-    ];
+    const primary = allowed[0];
+    const approved = t.status === 'approved' || t.status === 'completed';
+    const canApprove = t.status === 'pending' && operates(user, t.fromPlantId);
+    const mainAction = canApprove ? (
+        <Button type='primary' onClick={() => decide('approve')}>
+            Duyệt lệnh
+        </Button>
+    ) : primary ? (
+        <Button type='primary' icon={<PackageCheck size={18} />} onClick={() => open(primary)}>
+            {actionLabel(t, primary)}
+        </Button>
+    ) : null;
+    const infoTitle =
+        filter === 'received'
+            ? 'Máy đã nhận'
+            : filter === 'current' && !search && remaining.length
+              ? p.issues
+                  ? 'Máy cần xử lý'
+                  : p.inTransit && !p.waiting
+                    ? 'Máy chưa nhận'
+                    : p.inTransit && p.waiting
+                      ? 'Máy chưa hoàn tất'
+                      : t.status === 'approved'
+                        ? 'Máy chờ giao'
+                        : 'Máy trong lệnh'
+              : 'Máy trong lệnh';
     return (
-        <main className='hd-transfer'>
-            <div className='hd-flex' style={{ marginBottom: 12 }}>
-                <Link to={'/transfers' + (params.get('back') || '')}>
-                    <ArrowLeft size={17} style={{ display: 'inline' }} /> Chuyển máy
+        <div
+            className={
+                'tr-detail' +
+                (shown.length === 1 && filter === 'current' && !search ? ' single' : '') +
+                (embedded ? ' is-preview' : '')
+            }
+        >
+            {!embedded && (
+                <Link
+                    className='tr-back'
+                    to={'/transfers' + (params.get('back')?.startsWith('?') ? params.get('back') : '')}
+                >
+                    <ArrowLeft size={17} />
+                    Điều chuyển máy
                 </Link>
-                <b>{code(t)}</b>
-            </div>
-            <section>
-                <div className='hd-flex'>
-                    <h1>
-                        {t.sourceName} <ArrowRight style={{ display: 'inline' }} /> {t.destinationName}
-                    </h1>
-                    <Tag color={p.issues ? 'orange' : t.status === 'completed' ? 'green' : 'blue'}>
-                        {stages[p.stage]}
-                    </Tag>
-                </div>
-                <small>
-                    {t.expectedAt ? 'Hạn nhận ' + dt(t.expectedAt) : 'Dự kiến xuất ' + dt(t.transferDate)} ·{' '}
-                    {t.toArea || 'Chưa chỉ định khu vực'}
-                </small>
-                <div className='hd-track'>
-                    {track.map(([k, title]) => {
-                        const event = events
-                            .filter(
-                                (e) =>
-                                    e.action === k || (['dispatch', 'receive'].includes(k) && e.action === 'internal')
-                            )
-                            .at(-1);
-                        return (
-                            <div key={k} className={event ? 'done' : ''}>
-                                <b>{title}</b>
-                                <small>
-                                    {event ? dayjs(event.occurredAt).format('HH:mm') + ' · ' + event.actorName : '—'}
-                                </small>
-                            </div>
-                        );
-                    })}
-                </div>
-                <progress value={p.received} max={p.planned} />
-                <div>
-                    {p.waiting} chờ xuất · {p.inTransit} đang đi · {p.issues} chênh lệch{' '}
-                    {p.returned > 0 && ' · ' + p.returned + ' hoàn về'}{' '}
-                    {p.unsentClosed > 0 && ' · ' + p.unsentClosed + ' không xuất'}
-                </div>
-                <div className='hd-tools'>
-                    {t.status === 'pending' && operates(user, t.fromPlantId) && (
-                        <>
-                            <Button type='primary' onClick={() => decide('approve')}>
-                                Duyệt lệnh
-                            </Button>
-                            <Button onClick={() => decide('reject')}>Từ chối</Button>
-                            {globalRole(user) && (
-                                <Button danger onClick={() => decide('cancel')}>
-                                    Hủy lệnh
-                                </Button>
-                            )}
-                        </>
-                    )}
-                    {allowed.slice(0, 1).map((a, i) => (
-                        <Button
-                            key={a}
-                            type={i ? 'default' : 'primary'}
-                            icon={!i && <ScanQrCode size={18} />}
-                            onClick={() => open(a)}
-                        >
-                            {actions[a]}
-                        </Button>
-                    ))}
-                </div>
-                <details>
-                    <summary>Thao tác và thông tin lệnh</summary>
-                    <div className='hd-tools'>
-                        {allowed.slice(1).map((a) => (
-                            <Button key={a} onClick={() => open(a)}>
-                                {actions[a]}
-                            </Button>
-                        ))}
-                        {['approved', 'completed'].includes(t.status) && (
-                            <Button
-                                icon={<FileSpreadsheet size={17} />}
-                                onClick={() => transferService.exportStockOutXlsx(t.id, code(t))}
-                            >
-                                {p.sent ? 'Phiếu xuất kho' : 'Bản dự kiến'}
-                            </Button>
+            )}
+            <div className='tr-surface'>
+                <div className='tr-overview'>
+                    <div className='tr-between'>
+                        <strong className='tr-code'>{code(t)}</strong>
+                        <OrderBadge order={t} />
+                    </div>
+                    <h2>
+                        <RouteTitle order={t} />
+                    </h2>
+                    <div className='tr-meta'>
+                        <Truck size={16} />
+                        Đã xuất {p.sent}/{p.planned} máy <span>·</span>{' '}
+                        {t.expectedAt ? (
+                            <span className={late ? 'tr-late' : ''}>
+                                {late ? 'Quá hạn' : 'Hạn nhận'} {dt(t.expectedAt)}
+                            </span>
+                        ) : (
+                            'Ngày dự kiến ' + (t.transferDate ? dayjs(t.transferDate).format('DD/MM/YYYY') : 'chưa ghi')
                         )}
                     </div>
-                    {t.reason}
-                    <p>{t.note}</p>
-                </details>
-                {t.rejectReason || t.cancelReason}
-            </section>
-            <section>
-                <b>Máy trong lệnh · {p.planned}</b>
-                <details className='hd-machine-filter'>
-                    <summary>Tìm và lọc máy</summary>
-                    <div className='hd-tools'>
-                        <input
+                    {t.status !== 'cancelled' && t.status !== 'rejected' ? (
+                        <div className='tr-summary'>
+                            <Received order={t} />
+                            <span className={p.issues ? 'tr-alert' : ''}>{pendingText(t)}</span>
+                        </div>
+                    ) : (
+                        <p>{t.rejectReason || t.cancelReason}</p>
+                    )}
+                    {mainAction && <div className='tr-actions'>{mainAction}</div>}
+                </div>
+                <div className='tr-band'>
+                    <b>
+                        {infoTitle} · {shown.length}
+                    </b>
+                    <Button
+                        type='text'
+                        aria-label='Tìm và lọc máy'
+                        aria-expanded={queryOpen}
+                        icon={<Search size={18} />}
+                        onClick={() => setQueryOpen(!queryOpen)}
+                    />
+                </div>
+                {(queryOpen || search || filter !== 'current') && (
+                    <div className='tr-find'>
+                        <Input
+                            allowClear
+                            aria-label='Tìm máy'
                             placeholder='Mã máy, thẻ, serial…'
                             value={search}
                             onChange={(e) => {
@@ -195,95 +223,154 @@ export default function TransferWorkspace({ order: t }: { order: Transfer }) {
                                 setPage(1);
                             }}
                         />
-                        {Object.entries({
-                            all: 'Tất cả',
-                            road: 'Đang đi',
-                            received: 'Đã nhận',
-                            issue: 'Chênh lệch',
-                        }).map(([k, v]) => (
-                            <Button
-                                key={k}
-                                type={filter === k ? 'primary' : 'default'}
-                                ghost={filter === k}
-                                onClick={() => {
-                                    choose(k);
-                                    setPage(1);
-                                }}
-                            >
-                                {v}
-                            </Button>
-                        ))}
+                        <select
+                            aria-label='Trạng thái máy trong lệnh'
+                            value={filter}
+                            onChange={(e) => {
+                                choose(e.target.value);
+                                setPage(1);
+                            }}
+                        >
+                            <option value='current'>{remaining.length ? 'Cần xử lý' : 'Trong lệnh'}</option>
+                            <option value='all'>Tất cả ({rows.length})</option>
+                            <option value='road'>Đang đi ({p.inTransit})</option>
+                            <option value='received'>Đã nhận ({p.received})</option>
+                            <option value='issue'>Chênh lệch ({p.issues})</option>
+                        </select>
                     </div>
-                </details>
-                {!shown.length && <p>Không có máy phù hợp.</p>}
-                {shown.slice((page - 1) * 10, page * 10).map((r) => {
+                )}
+                {!shown.length && <p className='tr-empty'>Không có máy phù hợp.</p>}
+                {shown.slice((activePage - 1) * 10, activePage * 10).map((r) => {
                     const state = r.finalStatus || r.receiveStatus;
+                    const machine = t.assets?.find((m) => m.id === r.assetId);
+                    const status = r.closedAt
+                        ? r.sentAt
+                            ? 'Hoàn về'
+                            : 'Không xuất'
+                        : outstanding(r)
+                          ? 'Chênh lệch'
+                          : r.receivedAt
+                            ? 'Đã nhận'
+                            : r.sentAt
+                              ? 'Đang đi'
+                              : p.internal && t.status === 'approved'
+                                ? 'Chờ bàn giao'
+                                : stages[t.status] || 'Chờ xuất';
                     return (
-                        <div key={r.assetId} className='hd-rows'>
-                            <div>
-                                <b>{r.name}</b>
-                                <br />
-                                <Link to={'/assets/' + r.assetId}>{r.machineCode}</Link>
-                                <small>
-                                    Serial: {r.serial || 'Chưa ghi'} · Thẻ {r.legacyTagNumber || '—'}
-                                </small>
-                            </div>
-                            <div>
-                                {r.area || '—'} → {r.receiveArea || t.toArea || 'Chưa xác định'}
-                                <small>
-                                    {r.status && ASSET_STATUS_LABEL[r.status]}{' '}
-                                    {state && ' → ' + ASSET_STATUS_LABEL[state]}
-                                </small>
-                            </div>
-                            <div>
-                                <Tag color={outstanding(r) ? 'orange' : r.receivedAt ? 'green' : 'blue'}>
-                                    {r.closedAt
-                                        ? r.sentAt
-                                            ? 'Hoàn về'
-                                            : 'Không xuất'
-                                        : outstanding(r)
-                                          ? 'Chênh lệch'
-                                          : r.receivedAt
-                                            ? 'Đã nhận'
-                                            : r.sentAt
-                                              ? 'Đang đi'
-                                              : stages[t.status] || 'Chờ xuất'}
-                                </Tag>
-                                <small>
-                                    {r.receivedBy} {r.receivedAt && dt(r.receivedAt)}
-                                </small>
-                            </div>
-                            <div>
-                                {r.issue && (
-                                    <p>
-                                        {r.issue.reason} · {r.issue.owner} · {dt(r.issue.dueAt)}{' '}
-                                        {r.issue.resolvedAt && ' · Đã xử lý'}
-                                    </p>
+                        <div className='tr-machine' key={r.assetId}>
+                            <div className='tr-ident'>
+                                {machine?.imageUrl && (
+                                    <Image
+                                        width={58}
+                                        height={58}
+                                        style={{ objectFit: 'cover', borderRadius: 6 }}
+                                        src={machine.imageUrl}
+                                        alt={r.name}
+                                    />
                                 )}
-                                {!!r.kitParts?.length && (
-                                    <details>
-                                        <summary>{r.kitParts.length} linh kiện</summary>
-                                        {r.kitParts.map((x) => (
-                                            <p key={x.id}>
-                                                {x.name}: {x.actual ?? '—'}/{x.quantity} {x.unit}{' '}
-                                                {x.final != null && ' · Sau xử lý ' + x.final}
-                                            </p>
-                                        ))}
-                                    </details>
-                                )}
-                                {r.installedAt && <small>Đã lắp {dt(r.installedAt)}</small>}
+                                <div>
+                                    <b>{r.name}</b>
+                                    {r.legacyTagNumber && <span className='tr-tag'>Thẻ {r.legacyTagNumber}</span>}
+                                    <Link className='tr-code' to={'/assets/' + r.assetId}>
+                                        {r.machineCode}
+                                    </Link>
+                                    <small>Serial: {r.serial || 'Chưa ghi'}</small>
+                                </div>
                             </div>
+                            <div className='tr-location'>
+                                <div>
+                                    <small>Xuất từ</small>
+                                    <b>{r.area || t.sourceName}</b>
+                                </div>
+                                <div>
+                                    <small>
+                                        {r.closedAt ? 'Kết quả' : r.receivedAt ? 'Đã nhận tại' : 'Dự kiến nhận'}
+                                    </small>
+                                    <b>{r.closedAt ? status : r.receiveArea || t.toArea || 'Chưa phân khu'}</b>
+                                </div>
+                            </div>
+                            <div className='tr-condition'>
+                                <b className={outstanding(r) ? 'tr-alert' : ''}>{status}</b>
+                                {r.installedAt ? (
+                                    <small>Đã lắp {dt(r.installedAt)}</small>
+                                ) : state ? (
+                                    <small>Khi nhận: {ASSET_STATUS_LABEL[state]}</small>
+                                ) : (
+                                    r.status && <small>Trước khi xuất: {ASSET_STATUS_LABEL[r.status]}</small>
+                                )}
+                                {r.receivedAt && (
+                                    <small>
+                                        {r.receivedBy || 'Đã nhận'} · {dt(r.receivedAt)}
+                                    </small>
+                                )}
+                            </div>
+                            {r.issue && (
+                                <div className='tr-diff'>
+                                    {r.issue.reason} · {r.issue.owner} · {dt(r.issue.dueAt)}{' '}
+                                    {r.issue.resolvedAt && ' · Đã xử lý ' + (r.issue.resolutionNote || '')}
+                                </div>
+                            )}
+                            {!!r.kitParts?.length && (
+                                <details>
+                                    <summary>
+                                        {r.kitParts.length} loại linh kiện <ChevronDown size={16} />
+                                    </summary>
+                                    {r.kitParts.map((x) => (
+                                        <p key={x.id}>
+                                            {x.name}: {x.actual ?? '—'}/{x.quantity} {x.unit}{' '}
+                                            {x.final != null && ' · Sau xử lý ' + x.final}
+                                        </p>
+                                    ))}
+                                </details>
+                            )}
                         </div>
                     );
                 })}
                 <Pagination
-                    current={page}
+                    current={activePage}
                     pageSize={10}
                     total={shown.length}
                     onChange={setPage}
                     hideOnSinglePage
                     showSizeChanger={false}
                 />
+                <div className='tr-secondary'>{mainAction}</div>
+                {p.received > 0 && remaining.length > 0 && remaining.length < rows.length && (
+                    <button
+                        className='tr-fold'
+                        onClick={() => {
+                            choose(filter === 'received' ? 'current' : 'received');
+                            find('');
+                            setPage(1);
+                        }}
+                    >
+                        <PackageCheck size={18} />
+                        {filter === 'received' ? 'Quay lại máy cần xử lý' : 'Xem máy đã nhận · ' + p.received}
+                        <ChevronDown size={16} />
+                    </button>
+                )}
+                <details>
+                    <summary>
+                        <Info size={18} />
+                        Thông tin và thao tác khác
+                        <ChevronDown size={16} />
+                    </summary>
+                    <p>{t.reason}</p>
+                    <p>{t.note}</p>
+                    <div className='tr-extra'>
+                        {allowed.slice(1).map((a) => (
+                            <Button key={a} onClick={() => open(a)}>
+                                {actions[a]}
+                            </Button>
+                        ))}
+                        {canApprove && <Button onClick={() => decide('reject')}>Từ chối</Button>}
+                        {t.status === 'pending' && globalRole(user) && (
+                            <Button danger onClick={() => decide('cancel')}>
+                                Hủy lệnh
+                            </Button>
+                        )}
+                    </div>
+                </details>
                 {!!t.unallocated?.length && (
                     <details>
                         <summary>Chưa phân bộ · Không đi theo máy</summary>
@@ -294,10 +381,23 @@ export default function TransferWorkspace({ order: t }: { order: Transfer }) {
                         ))}
                     </details>
                 )}
-            </section>
-            <section>
+
                 <details>
-                    <summary>Chứng từ và ảnh bàn giao</summary>
+                    <summary>
+                        <Files size={18} />
+                        Phiếu và ảnh · {events.reduce((sum, e) => sum + (e.images?.length || 0), 0)}
+                        <ChevronDown size={16} />
+                    </summary>
+                    {approved && !!(p.sent || p.waiting) && (
+                        <Button
+                            className='tr-sheet'
+                            icon={<FileSpreadsheet size={16} />}
+                            loading={exporting}
+                            onClick={exportSheet}
+                        >
+                            {p.sent ? 'Phiếu xuất kho' : 'Bản dự kiến'}
+                        </Button>
+                    )}
                     <Image.PreviewGroup>
                         {events.flatMap(
                             (e) =>
@@ -306,10 +406,14 @@ export default function TransferWorkspace({ order: t }: { order: Transfer }) {
                                 )) || []
                         )}
                     </Image.PreviewGroup>
-                    {!events.some((e) => e.images?.length) && 'Chưa có ảnh'}
+                    {!events.some((e) => e.images?.length) && <p>Chưa có ảnh</p>}
                 </details>
                 <details>
-                    <summary>Nhật ký · {events.length}</summary>
+                    <summary>
+                        <History size={18} />
+                        Nhật ký giao nhận · {events.length}
+                        <ChevronDown size={16} />
+                    </summary>
                     {events
                         .slice()
                         .reverse()
@@ -331,10 +435,10 @@ export default function TransferWorkspace({ order: t }: { order: Transfer }) {
                             </div>
                         ))}
                 </details>
-            </section>
+            </div>
             {action && (
                 <MovementPanel key={action} action={action} order={t} focus={focus} onClose={() => open(undefined)} />
             )}
-        </main>
+        </div>
     );
 }
