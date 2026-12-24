@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Grid, Layout } from 'antd';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useMatch } from 'react-router-dom';
 import AppHeader from './AppHeader';
 import AppSidebar from './AppSidebar';
 import MobileBottomNav from '../pwa/MobileBottomNav';
@@ -22,6 +22,8 @@ const AppLayout: React.FC = () => {
     const { role } = useAuth();
     const screens = useBreakpoint();
     const isDesktop = Boolean(screens.lg);
+    const onTransfer = useMatch('/transfers/*');
+    const assistantInHeader = !!onTransfer;
     const headerHeight = isDesktop ? DESKTOP_HEADER_HEIGHT : MOBILE_HEADER_HEIGHT;
     const [desktopCollapsed, setDesktopCollapsed] = useState(false);
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -57,6 +59,7 @@ const AppLayout: React.FC = () => {
                 mobileOpen={mobileSidebarOpen}
                 headerHeight={headerHeight}
                 onToggle={handleToggleSidebar}
+                onOpenAssistant={assistantInHeader ? () => setAssistantOpen(true) : undefined}
             />
 
             <Layout
@@ -98,7 +101,9 @@ const AppLayout: React.FC = () => {
             {!isDesktop ? <MobileBottomNav onOpenMenu={() => setMobileSidebarOpen(true)} /> : null}
 
             {/* Trợ lý vận hành toàn cục — truy cập ở mọi trang; ẩn nút khi cửa sổ đang mở */}
-            {!assistantOpen ? <AssistantLauncher isDesktop={isDesktop} onClick={() => setAssistantOpen(true)} /> : null}
+            {!assistantOpen && !assistantInHeader ? (
+                <AssistantLauncher isDesktop={isDesktop} onClick={() => setAssistantOpen(true)} />
+            ) : null}
             {assistantOpen ? (
                 <Suspense fallback={null}>
                     <AssetAssistantDrawer open={assistantOpen} onClose={() => setAssistantOpen(false)} />

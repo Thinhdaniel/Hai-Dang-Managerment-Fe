@@ -2,7 +2,21 @@ import dayjs from 'dayjs';
 import { useEffect, useRef, useState, lazy, Suspense } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { App, Modal, Button } from 'antd';
-import { ArrowLeft, Camera, ScanQrCode, Check, Minus, Plus, X } from 'lucide-react';
+import {
+    ArrowLeft,
+    Camera,
+    ScanQrCode,
+    Check,
+    Minus,
+    Plus,
+    X,
+    ChevronDown,
+    CircleCheck,
+    PackageCheck,
+    AlertTriangle,
+    Square,
+    SquareCheck,
+} from 'lucide-react';
 import { useAuth } from '../../core/contexts/AuthContext';
 import { transferService } from '../../core/services/transfer.service';
 import { resolveAssetByScan } from '../../core/lib/qrScan';
@@ -89,6 +103,11 @@ export default function MovementPanel({
     });
     const { items, pending } = batch;
     const selected = rows.filter((r) => items[r.assetId]);
+    const [activeId, activate] = useState<string>();
+    const active = selected.find((r) => r.assetId === activeId) ?? selected[0];
+    const [picker, setPicker] = useState(false);
+    const history = isReceipt ? (t.sourceSnapshots || []).filter((r) => !!r.receivedAt && !r.closedAt) : [];
+    const showList = picker || !active;
     const [search, find] = useState(''),
         [camera, scan] = useState(false),
         [review, preview] = useState(!!pending),
@@ -115,16 +134,26 @@ export default function MovementPanel({
     const mismatch = (r: TransferRow, d: Draft) =>
         inspect && r.kitParts?.some((p) => d.counts[p.id] != null && d.counts[p.id] !== p.quantity);
     const issue = (r: TransferRow, d: Draft) => a === 'report' || (isReceipt && (mismatch(r, d) || !!d.reason.trim()));
-    const visible = rows.filter((r) =>
-        [r.machineCode, r.serial, r.name, r.legacyTagNumber].some((x) => norm(x).includes(norm(search)))
-    );
+    const matches = (r: TransferRow) =>
+        [r.machineCode, r.serial, r.name, r.legacyTagNumber].some((x) => norm(x).includes(norm(search)));
+    const visible = rows.filter(matches);
+    const checked = history.filter(matches);
     const count = selected.length;
     const ordinary = (r: TransferRow) =>
         !technical(r) && !outstanding(r) && !r.kitParts?.length && (!items[r.assetId] || !issue(r, items[r.assetId]));
     const group = selected.filter(ordinary);
     const candidates = visible.filter((r) => ordinary(r) && !items[r.assetId]);
     const shared = isReceipt && group.length > 1;
-    const pageRows = visible.slice(page * 10, page * 10 + 10);
+    const list = [...visible, ...checked];
+    const pageIndex = Math.min(page, Math.max(0, Math.ceil(list.length / 10) - 1));
+    const pageRows = list.slice(pageIndex * 10, pageIndex * 10 + 10);
+    const suggested = pageRows.find((r) => !r.receivedAt || !isReceipt);
+    function selectMachine(r: TransferRow) {
+        activate(r.assetId);
+        setPicker(false);
+        scan(false);
+        scroll.current?.scrollTo(0, 0);
+    }
     const quick =
         simpleAction &&
         count === 1 &&
@@ -133,7 +162,12 @@ export default function MovementPanel({
         !batch.images.length &&
         !batch.carrier &&
         (!batch.note.trim() || needsNote) &&
-        pageRows.includes(group[0]);
+        !pending &&
+        active === group[0] &&
+        !camera &&
+        !showList &&
+        pageRows.includes(active) &&
+        !search;
     const setGroup = (patch: Partial<Draft>) =>
         change({
             items: {
@@ -179,6 +213,7 @@ export default function MovementPanel({
             if (!r) return alert('Máy ngoài lệnh hoặc đã xử lý ở bước này.');
             if (items[r.assetId]) return alert('Máy đã có trong phiên kiểm.');
             change({ items: { ...items, [r.assetId]: fresh(r, result.source === 'search' ? 'manual' : 'qr') } });
+            selectMachine(r);
             find('');
             paginate(Math.floor(rows.indexOf(r) / 10));
             scan(false);
@@ -295,6 +330,7 @@ export default function MovementPanel({
                 preview(false);
                 alert(err instanceof Error ? err.message : 'Chưa ghi nhận. Kiểm tra dữ liệu và thử lại.');
             } catch {
+                preview(true);
                 alert('Chưa rõ kết quả. Kết nối lại và gửi lại cùng lượt để đối chiếu.');
             }
         } finally {
@@ -308,7 +344,7 @@ export default function MovementPanel({
         alert('');
         scroll.current?.scrollTo(0, 0);
     };
-    const displayed = review ? selected : pageRows;
+    const displayed = review ? selected : active ? [active] : suggested ? [suggested] : [];
     const fields = (r: TransferRow, d: Draft) => (
         <div className='hd-pair'>
             {needsArea && (
@@ -319,7 +355,7 @@ export default function MovementPanel({
             )}
             {inspect && (
                 <label>
-                    Sử dụng
+                    Trạng thái sau nhận
                     <select
                         disabled={technical(r)}
                         value={d.usage || ''}
@@ -347,7 +383,7 @@ export default function MovementPanel({
     return (
         <Modal
             open
-            width={670}
+            width={1040}
             centered
             footer={null}
             closable={false}
@@ -357,26 +393,21 @@ export default function MovementPanel({
             zIndex={10010}
             className='hd-move-modal'
         >
-            <div className='hd-move'>
+            <div className={'hd-move' + (review ? ' hd-review' : '')}>
                 <header>
-                    <button
-                        aria-label='Quay lại'
-                        disabled={busy}
-                        onClick={() => (review && !pending ? flip(false) : close())}
-                    >
-                        <ArrowLeft />
-                    </button>
-                    <div>
-                        <strong>{review ? 'Xem lại trước khi ghi' : actions[a]}</strong>
-                        <small>{code(t)}</small>
+                    {review && !pending && (
+                        <button aria-label='Quay lại' disabled={busy} onClick={() => flip(false)}>
+                            <ArrowLeft />
+                        </button>
+                    )}
+                    <div className='hd-title'>
+                        <small>
+                            {review ? 'Xem lại trước khi ghi' : actions[a]} · {code(t)}
+                            {t.expectedAt && ' · Hạn ' + dayjs(t.expectedAt).format('HH:mm DD/MM')}
+                        </small>
+                        <strong>{routeNames(t).join(' → ')}</strong>
                     </div>
-                    <button aria-label='Thoát' disabled={busy} onClick={close}>
-                        <X />
-                    </button>
-                </header>
-                <div ref={scroll} className='hd-scroll'>
-                    <section>
-                        <h3>{routeNames(t).join(' → ')}</h3>
+                    <div className='hd-tally'>
                         <b>
                             {isReceipt
                                 ? 'Đã nhận ' +
@@ -390,68 +421,179 @@ export default function MovementPanel({
                                 : actions[a] + ' · ' + count + '/' + rows.length + ' máy'}
                         </b>
                         <progress
+                            aria-label='Tiến độ'
                             value={isReceipt ? (t.progress?.received || 0) + (review ? count : 0) : count}
                             max={isReceipt ? t.progress?.planned : rows.length}
                         />
-                    </section>
-                    {stale && !pending && (
-                        <section role='alert'>
-                            Lệnh đã đổi. {Object.keys(items).length - count} máy không còn ở bước này.{' '}
-                            <Button
+                    </div>
+                    <button aria-label='Thoát' disabled={busy} onClick={close}>
+                        <X />
+                    </button>
+                </header>
+                <div className='hd-columns' inert={busy}>
+                    {!review && (
+                        <aside className='hd-picker' data-open={showList}>
+                            <div className='hd-list-heading'>
+                                Danh sách {isReceipt ? 'kiểm nhận' : 'máy'}{' '}
+                                <small>{rows.length + history.length} máy</small>
+                            </div>
+                            <button
+                                className='hd-switch'
+                                aria-expanded={showList}
+                                disabled={!active}
                                 onClick={() => {
-                                    change({
-                                        revision: t.revision,
-                                        items: Object.fromEntries(selected.map((r) => [r.assetId, items[r.assetId]])),
-                                    });
-                                    paginate(0);
-                                    find('');
-                                    flip(false);
+                                    setPicker(!showList);
+                                    scan(false);
                                 }}
                             >
-                                Kiểm lại các máy còn hợp lệ
-                            </Button>
-                        </section>
-                    )}
-                    {!review && (rows.length > 1 || !!search) && (
-                        <section>
-                            <div className='hd-flex'>
-                                <input
-                                    aria-label='Tìm máy'
-                                    placeholder='Mã máy, thẻ, serial…'
-                                    value={search}
-                                    onChange={(e) => {
-                                        find(e.target.value);
-                                        paginate(0);
-                                    }}
-                                />
-                                <button aria-label='Quét QR' title='Quét QR (tùy chọn)' onClick={() => scan(!camera)}>
-                                    <ScanQrCode />
-                                </button>
+                                {showList && active ? 'Tiếp tục kiểm' : 'Danh sách máy'} · Đã chọn {count}/{rows.length}
+                                <ChevronDown size={17} />
+                            </button>
+                            <div className='hd-choices'>
+                                {(rows.length > 1 || !!search || history.length > 9) && (
+                                    <section>
+                                        <div className='hd-flex'>
+                                            <input
+                                                aria-label='Tìm máy'
+                                                placeholder='Mã máy, thẻ, serial…'
+                                                value={search}
+                                                onChange={(e) => {
+                                                    find(e.target.value);
+                                                    paginate(0);
+                                                }}
+                                            />
+                                            <button
+                                                aria-label='Quét QR'
+                                                title='Quét QR (tùy chọn)'
+                                                onClick={() => scan(!camera)}
+                                            >
+                                                <ScanQrCode />
+                                            </button>
+                                        </div>
+                                        {camera && (
+                                            <Suspense fallback='Đang mở camera…'>
+                                                <Scanner active onDetected={detect} />
+                                            </Suspense>
+                                        )}
+                                        <small>
+                                            Đã chọn {count}/{rows.length} máy{search && ' · Tìm thấy ' + list.length}
+                                        </small>
+                                        {simpleAction && !focus && candidates.length > 0 && visible.length > 1 && (
+                                            <button
+                                                onClick={() => {
+                                                    change({
+                                                        items: {
+                                                            ...items,
+                                                            ...Object.fromEntries(
+                                                                candidates.map((r) => [r.assetId, fresh(r)])
+                                                            ),
+                                                        },
+                                                    });
+                                                    selectMachine(candidates[0]);
+                                                    paginate(Math.floor(rows.indexOf(candidates[0]) / 10));
+                                                    find('');
+                                                }}
+                                            >
+                                                {count ? 'Chọn thêm ' : 'Chọn '}
+                                                {candidates.length} máy thường{search ? ' khớp tìm kiếm' : ''}
+                                            </button>
+                                        )}
+                                    </section>
+                                )}
+                                {!list.length && <section>Không có máy phù hợp.</section>}
+                                {pageRows.map((r) => {
+                                    const d = items[r.assetId];
+                                    const tag = (
+                                        <span className='hd-tag'>
+                                            {r.legacyTagNumber || '#' + ((t.sourceSnapshots?.indexOf(r) ?? 0) + 1)}
+                                        </span>
+                                    );
+                                    const label = (
+                                        <span>
+                                            <b>{r.name}</b>
+                                            <small>{r.machineCode}</small>
+                                            {!r.receivedAt &&
+                                                (!!r.kitParts?.length || technical(r) || outstanding(r)) && (
+                                                    <small className='hd-caution'>
+                                                        {[
+                                                            r.kitParts?.length && r.kitParts.length + ' loại linh kiện',
+                                                            technical(r) && 'Giữ trạng thái',
+                                                            outstanding(r) && 'Chênh lệch',
+                                                        ]
+                                                            .filter(Boolean)
+                                                            .join(' · ')}
+                                                    </small>
+                                                )}
+                                        </span>
+                                    );
+                                    if (r.receivedAt && isReceipt)
+                                        return (
+                                            <details key={r.assetId} className='hd-done'>
+                                                <summary>
+                                                    {tag}
+                                                    {label}
+                                                    {outstanding(r) ? (
+                                                        <AlertTriangle
+                                                            aria-label='Có chênh lệch'
+                                                            color='#aa4a0a'
+                                                            size={17}
+                                                        />
+                                                    ) : (
+                                                        <CircleCheck color='#007864' aria-label='Đã nhận' size={17} />
+                                                    )}
+                                                </summary>
+                                                <small>
+                                                    Đã nhận · {r.receiveArea} ·{' '}
+                                                    {dayjs(r.receivedAt).format('HH:mm DD/MM')}
+                                                    <br />
+                                                    Serial: {r.serial || 'Chưa ghi'}
+                                                </small>
+                                            </details>
+                                        );
+                                    return (
+                                        <button
+                                            key={r.assetId}
+                                            className='hd-choice'
+                                            aria-pressed={!!d}
+                                            aria-current={active === r ? 'true' : undefined}
+                                            onClick={() => {
+                                                if (!d) toggle(r);
+                                                selectMachine(r);
+                                            }}
+                                        >
+                                            {tag}
+                                            {label}
+                                            {d ? <SquareCheck size={18} /> : <Square size={18} />}
+                                        </button>
+                                    );
+                                })}
+                                {list.length > 10 && (
+                                    <section className='hd-flex'>
+                                        <button
+                                            disabled={!pageIndex}
+                                            onClick={() => {
+                                                paginate(pageIndex - 1);
+                                            }}
+                                        >
+                                            Trước
+                                        </button>
+                                        {pageIndex + 1}/{Math.ceil(list.length / 10)}
+                                        <button
+                                            disabled={(pageIndex + 1) * 10 >= list.length}
+                                            onClick={() => {
+                                                paginate(pageIndex + 1);
+                                            }}
+                                        >
+                                            Sau
+                                        </button>
+                                    </section>
+                                )}
                             </div>
-                            {camera && (
-                                <Suspense fallback='Đang mở camera…'>
-                                    <Scanner active onDetected={detect} />
-                                </Suspense>
-                            )}
-                            <small>
-                                Đã chọn {count}/{rows.length} máy{search && ' · Tìm thấy ' + visible.length}
-                            </small>
-                            {simpleAction && !focus && candidates.length > 0 && visible.length > 1 && (
-                                <button
-                                    onClick={() =>
-                                        change({
-                                            items: {
-                                                ...items,
-                                                ...Object.fromEntries(candidates.map((r) => [r.assetId, fresh(r)])),
-                                            },
-                                        })
-                                    }
-                                >
-                                    {count ? 'Chọn thêm ' : 'Chọn '}
-                                    {candidates.length} máy thường{search ? ' khớp tìm kiếm' : ''}
-                                </button>
-                            )}
-                            {shared && (
+                        </aside>
+                    )}
+                    <div ref={scroll} className='hd-scroll' data-choosing={!review && showList}>
+                        {!review && shared && (
+                            <section>
                                 <div className='hd-shared'>
                                     <b>Nhận chung · {group.length} máy thường</b>
                                     <div className='hd-pair'>
@@ -482,326 +624,387 @@ export default function MovementPanel({
                                         </label>
                                     </div>
                                 </div>
-                            )}
-                        </section>
-                    )}
-                    {displayed.length === 0 && <section>Không có máy phù hợp.</section>}
-
-                    {displayed.map((r) => {
-                        const d = items[r.assetId],
-                            parts = r.kitParts || [];
-                        return (
-                            <section key={r.assetId} className={d ? 'picked' : ''}>
-                                <div className='hd-flex'>
-                                    <b>
-                                        {r.name} {r.legacyTagNumber && '· Thẻ ' + r.legacyTagNumber}
-                                    </b>
-                                    {!review ? (
-                                        (!only || !d || rows.length > 1) && (
-                                            <button aria-pressed={!!d} onClick={() => toggle(r)}>
-                                                {d ? (
-                                                    <>
-                                                        <Check size={17} /> Bỏ chọn
-                                                    </>
-                                                ) : (
-                                                    'Chọn máy'
-                                                )}
-                                            </button>
-                                        )
-                                    ) : (
-                                        <button
-                                            disabled={!!pending || busy}
-                                            onClick={() => {
-                                                find(r.machineCode || '');
-                                                paginate(0);
-                                                flip(false);
-                                            }}
-                                        >
-                                            Sửa
-                                        </button>
-                                    )}
-                                </div>
-                                <strong>{r.machineCode}</strong>
-                                <small>
-                                    Serial: {r.serial || 'Chưa ghi'} · {t.sourceName} / {r.area || 'Chưa ghi khu vực'}
-                                </small>
-                                {r.issue && (
-                                    <p>
-                                        {r.issue.reason} · {r.issue.owner}
-                                    </p>
-                                )}
-                                {d && (
-                                    <>
-                                        {d.check === 'qr' && <small>Đã quét QR</small>}
-                                        {review ? (
-                                            <p>
-                                                {needsArea && d.area} {inspect && d.usage && usages[d.usage]}{' '}
-                                                {issue(r, d) &&
-                                                    ' · ' +
-                                                        d.reason +
-                                                        ' / ' +
-                                                        d.owner +
-                                                        ' / ' +
-                                                        dayjs(d.due).format('HH:mm DD/MM/YYYY')}
-                                            </p>
-                                        ) : shared && ordinary(r) ? (
-                                            <details>
-                                                <summary>
-                                                    {d.area || 'Chưa có khu vực'} ·{' '}
-                                                    {d.usage ? usages[d.usage] : 'Chưa chọn trạng thái'} · Sửa riêng
-                                                </summary>
-                                                {fields(r, d)}
-                                            </details>
-                                        ) : (
-                                            fields(r, d)
-                                        )}
-                                        {inspect && technical(r) && (
-                                            <p>Máy hỏng hoặc đang bảo trì, không tự chuyển sang hoạt động.</p>
-                                        )}
-                                        {d.usage === 'awaiting_installation' && (
-                                            <p>Nhận tại {d.area}, chưa tính máy hoạt động.</p>
-                                        )}
-                                        {parts.length > 0 && (
-                                            <>
-                                                <b>{r.batchCode} · Linh kiện</b>
-                                                {inspect && !review && (
-                                                    <button
-                                                        onClick={() =>
-                                                            edit(r.assetId, {
-                                                                counts: Object.fromEntries(
-                                                                    parts.map((p) => [p.id, p.quantity])
-                                                                ),
-                                                            })
-                                                        }
-                                                    >
-                                                        Đã kiểm đủ bộ này
-                                                    </button>
-                                                )}
-                                                {parts.map((p) => {
-                                                    const n = d.counts[p.id],
-                                                        diff = (n ?? p.quantity) - p.quantity;
-                                                    const changeCount = (v?: number) =>
-                                                        edit(r.assetId, { counts: { ...d.counts, [p.id]: v } });
-                                                    return (
-                                                        <div className='hd-flex' key={p.id}>
-                                                            <span>
-                                                                {p.name} · {p.quantity} {p.unit}{' '}
-                                                                {diff !== 0 && (
-                                                                    <b className='hd-warn'>
-                                                                        {diff > 0 ? 'Thừa ' : 'Thiếu '}
-                                                                        {Math.abs(diff)}
-                                                                    </b>
-                                                                )}
-                                                            </span>
-                                                            {inspect &&
-                                                                (review ? (
-                                                                    <b>Thực tế {n}</b>
-                                                                ) : (
-                                                                    <div className='hd-counter'>
-                                                                        <button
-                                                                            aria-label={'Giảm ' + p.name}
-                                                                            onClick={() =>
-                                                                                changeCount(
-                                                                                    Math.max(0, (n ?? p.quantity) - 1)
-                                                                                )
-                                                                            }
-                                                                        >
-                                                                            <Minus size={16} />
-                                                                        </button>
-                                                                        <input
-                                                                            aria-label={p.name}
-                                                                            type='number'
-                                                                            inputMode='numeric'
-                                                                            min='0'
-                                                                            value={n ?? ''}
-                                                                            onChange={(e) =>
-                                                                                changeCount(
-                                                                                    e.target.value === ''
-                                                                                        ? undefined
-                                                                                        : Number(e.target.value)
-                                                                                )
-                                                                            }
-                                                                        />
-                                                                        <button
-                                                                            aria-label={'Tăng ' + p.name}
-                                                                            onClick={() =>
-                                                                                changeCount((n ?? p.quantity) + 1)
-                                                                            }
-                                                                        >
-                                                                            <Plus size={16} />
-                                                                        </button>
-                                                                    </div>
-                                                                ))}
-                                                        </div>
-                                                    );
-                                                })}
-                                            </>
-                                        )}
-                                        {!review && (isReceipt || a === 'report') && (
-                                            <details open={issue(r, d) || false}>
-                                                <summary>
-                                                    {issue(r, d) ? 'Thông tin chênh lệch' : 'Báo chênh lệch'}
-                                                </summary>
-                                                <label>
-                                                    Lý do chênh lệch
-                                                    <input
-                                                        value={d.reason}
-                                                        onChange={(e) => edit(r.assetId, { reason: e.target.value })}
-                                                    />
-                                                </label>
-                                                {issue(r, d) && (
-                                                    <>
-                                                        <label>
-                                                            Người phụ trách
-                                                            <input
-                                                                value={d.owner}
-                                                                onChange={(e) =>
-                                                                    edit(r.assetId, { owner: e.target.value })
-                                                                }
-                                                            />
-                                                        </label>
-                                                        <label>
-                                                            Hạn xử lý
-                                                            <input
-                                                                type='datetime-local'
-                                                                value={d.due}
-                                                                onChange={(e) =>
-                                                                    edit(r.assetId, { due: e.target.value })
-                                                                }
-                                                            />
-                                                        </label>
-                                                    </>
-                                                )}
-                                            </details>
-                                        )}
-                                    </>
-                                )}
                             </section>
-                        );
-                    })}
-                    {!review && visible.length > 10 && (
-                        <section className='hd-flex'>
-                            <button
-                                disabled={!page}
-                                onClick={() => {
-                                    paginate(page - 1);
-                                    flip(false);
-                                }}
-                            >
-                                Trước
-                            </button>
-                            {page + 1}/{Math.ceil(visible.length / 10)}
-                            <button
-                                disabled={(page + 1) * 10 >= visible.length}
-                                onClick={() => {
-                                    paginate(page + 1);
-                                    flip(false);
-                                }}
-                            >
-                                Sau
-                            </button>
-                        </section>
-                    )}
-                    <section>
-                        {review ? (
-                            <>
-                                <b>
-                                    {batch.person} {batch.carrier}
-                                </b>
-                                <p>
-                                    {batch.when || 'Giờ hệ thống'} · {batch.note}
-                                </p>
-                            </>
-                        ) : (
-                            <>
-                                {needsPerson && (
-                                    <label>
-                                        {a === 'dispatch' ? 'Người giao' : 'Người nhận thực tế'}
-                                        <input
-                                            value={batch.person}
-                                            onChange={(e) => change({ person: e.target.value })}
-                                        />
-                                    </label>
-                                )}
-                                {needsNote && note}
-                                <details>
-                                    <summary>
-                                        Thời điểm, ảnh{!needsNote ? ' và ghi chú' : ''}
-                                        {batch.when ? ' · ' + dayjs(batch.when).format('HH:mm DD/MM') : ''}
-                                        {batch.images.length ? ' · ' + batch.images.length + ' ảnh' : ''}
-                                    </summary>
-                                    {a === 'dispatch' && (
-                                        <label>
-                                            Người vận chuyển
-                                            <input
-                                                value={batch.carrier}
-                                                onChange={(e) => change({ carrier: e.target.value })}
-                                            />
-                                        </label>
-                                    )}
-                                    <label>
-                                        Thời điểm thực tế (mặc định hiện tại)
-                                        <input
-                                            type='datetime-local'
-                                            value={batch.when}
-                                            onChange={(e) => change({ when: e.target.value })}
-                                        />
-                                    </label>
-                                    {!needsNote && note}
-                                    {batch.images.length < 3 && (
-                                        <label className='hd-camera'>
-                                            <Camera size={18} /> Thêm ảnh ({batch.images.length}/3)
-                                            <input
-                                                disabled={busy}
-                                                type='file'
-                                                accept='image/*'
-                                                onChange={(e) => {
-                                                    const file = e.target.files?.[0];
-                                                    if (file) void upload(file);
-                                                    e.target.value = '';
+                        )}
+                        {!review && !active && !suggested && (
+                            <section className='hd-placeholder'>
+                                <PackageCheck size={38} />
+                                Không có máy để chọn
+                            </section>
+                        )}
+                        {displayed.map((r) => {
+                            const d = items[r.assetId],
+                                parts = r.kitParts || [];
+                            return (
+                                <section key={r.assetId} className='picked'>
+                                    <div className='hd-flex hd-machine-title'>
+                                        <b>{r.legacyTagNumber ? 'Thẻ ' + r.legacyTagNumber : r.machineCode}</b>
+                                        {!review && isReceipt && d && (
+                                            <span className='hd-status'>
+                                                {issue(r, d) || outstanding(r) ? 'Chênh lệch' : 'Chờ nhận'}
+                                            </span>
+                                        )}
+                                        {review ? (
+                                            <button
+                                                disabled={!!pending || busy}
+                                                onClick={() => {
+                                                    find('');
+                                                    paginate(Math.floor(rows.indexOf(r) / 10));
+                                                    selectMachine(r);
+                                                    flip(false);
                                                 }}
-                                            />
-                                        </label>
-                                    )}
-                                    {failed && (
-                                        <>
-                                            <button onClick={() => upload(failed)}>Thử lại ảnh</button>
+                                            >
+                                                Sửa
+                                            </button>
+                                        ) : !d ? (
                                             <button
                                                 onClick={() => {
-                                                    retry(undefined);
-                                                    alert('');
+                                                    toggle(r);
+                                                    selectMachine(r);
                                                 }}
+                                            >
+                                                <Plus size={16} />
+                                                Chọn máy
+                                            </button>
+                                        ) : (
+                                            (!only || rows.length > 1) && (
+                                                <button
+                                                    aria-pressed
+                                                    onClick={() => {
+                                                        toggle(r);
+                                                        find('');
+                                                        paginate(0);
+                                                        setPicker(true);
+                                                    }}
+                                                >
+                                                    <X size={16} /> Bỏ chọn
+                                                </button>
+                                            )
+                                        )}
+                                    </div>
+                                    <b>{r.name}</b>
+                                    <div className='hd-specs'>
+                                        <div>
+                                            <small>Mã máy</small>
+                                            {r.machineCode}
+                                        </div>
+                                        <div>
+                                            <small>Serial</small>
+                                            {r.serial || 'Chưa ghi'}
+                                        </div>
+                                        <div>
+                                            <small>Xuất từ</small>
+                                            {[r.area, t.sourceName || t.fromPlant?.name].filter(Boolean).join(' · ') ||
+                                                'Chưa ghi'}
+                                        </div>
+                                        <div>
+                                            <small>{a === 'return' ? 'Hoàn về' : 'Nơi nhận dự kiến'}</small>
+                                            {(a === 'return'
+                                                ? [r.area, t.sourceName || t.fromPlant?.name]
+                                                : [t.toArea, t.destinationName || t.toPlant?.name]
+                                            )
+                                                .filter(Boolean)
+                                                .join(' · ') || 'Chưa ghi'}
+                                        </div>
+                                    </div>
+                                    {r.issue && (
+                                        <p>
+                                            {r.issue.reason} · {r.issue.owner}
+                                        </p>
+                                    )}
+                                    {d && (
+                                        <>
+                                            {d.check === 'qr' && <small>Đã quét QR</small>}
+                                            {review ? (
+                                                <p>
+                                                    {[needsArea && d.area, inspect && d.usage && usages[d.usage]]
+                                                        .filter(Boolean)
+                                                        .join(' · ')}
+                                                    {issue(r, d) &&
+                                                        ' · ' +
+                                                            d.reason +
+                                                            ' / ' +
+                                                            d.owner +
+                                                            ' / ' +
+                                                            dayjs(d.due).format('HH:mm DD/MM/YYYY')}
+                                                </p>
+                                            ) : shared && ordinary(r) ? (
+                                                <details>
+                                                    <summary>
+                                                        {d.area || 'Chưa có khu vực'} ·{' '}
+                                                        {d.usage ? usages[d.usage] : 'Chưa chọn trạng thái'} · Sửa riêng
+                                                    </summary>
+                                                    {fields(r, d)}
+                                                </details>
+                                            ) : (
+                                                fields(r, d)
+                                            )}
+                                            {inspect && technical(r) && (
+                                                <p>Máy hỏng hoặc đang bảo trì, không tự chuyển sang hoạt động.</p>
+                                            )}
+                                            {d.usage === 'awaiting_installation' && (
+                                                <p>Nhận tại {d.area}, chưa tính máy hoạt động.</p>
+                                            )}
+                                            {parts.length > 0 && (
+                                                <>
+                                                    <b>{r.batchCode} · Linh kiện</b>
+                                                    {inspect && !review && (
+                                                        <button
+                                                            onClick={() =>
+                                                                edit(r.assetId, {
+                                                                    counts: Object.fromEntries(
+                                                                        parts.map((p) => [p.id, p.quantity])
+                                                                    ),
+                                                                })
+                                                            }
+                                                        >
+                                                            Đã kiểm đủ bộ này
+                                                        </button>
+                                                    )}
+                                                    {parts.map((p) => {
+                                                        const n = d.counts[p.id],
+                                                            diff = (n ?? p.quantity) - p.quantity;
+                                                        const changeCount = (v?: number) =>
+                                                            edit(r.assetId, { counts: { ...d.counts, [p.id]: v } });
+                                                        return (
+                                                            <div className='hd-flex' key={p.id}>
+                                                                <span>
+                                                                    {p.name} · {p.quantity} {p.unit}{' '}
+                                                                    {diff !== 0 && (
+                                                                        <b className='hd-warn'>
+                                                                            {diff > 0 ? 'Thừa ' : 'Thiếu '}
+                                                                            {Math.abs(diff)}
+                                                                        </b>
+                                                                    )}
+                                                                </span>
+                                                                {inspect &&
+                                                                    (review ? (
+                                                                        <b>Thực tế {n}</b>
+                                                                    ) : (
+                                                                        <div className='hd-counter'>
+                                                                            <button
+                                                                                aria-label={'Giảm ' + p.name}
+                                                                                onClick={() =>
+                                                                                    changeCount(
+                                                                                        Math.max(
+                                                                                            0,
+                                                                                            (n ?? p.quantity) - 1
+                                                                                        )
+                                                                                    )
+                                                                                }
+                                                                            >
+                                                                                <Minus size={16} />
+                                                                            </button>
+                                                                            <input
+                                                                                aria-label={p.name}
+                                                                                type='number'
+                                                                                inputMode='numeric'
+                                                                                min='0'
+                                                                                value={n ?? ''}
+                                                                                onChange={(e) =>
+                                                                                    changeCount(
+                                                                                        e.target.value === ''
+                                                                                            ? undefined
+                                                                                            : Number(e.target.value)
+                                                                                    )
+                                                                                }
+                                                                            />
+                                                                            <button
+                                                                                aria-label={'Tăng ' + p.name}
+                                                                                onClick={() =>
+                                                                                    changeCount((n ?? p.quantity) + 1)
+                                                                                }
+                                                                            >
+                                                                                <Plus size={16} />
+                                                                            </button>
+                                                                        </div>
+                                                                    ))}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </>
+                                            )}
+                                            {!review && (isReceipt || a === 'report') && (
+                                                <details open={issue(r, d) || false}>
+                                                    <summary>
+                                                        {issue(r, d) ? 'Thông tin chênh lệch' : 'Báo chênh lệch'}
+                                                    </summary>
+                                                    <label>
+                                                        Lý do chênh lệch
+                                                        <input
+                                                            value={d.reason}
+                                                            onChange={(e) =>
+                                                                edit(r.assetId, { reason: e.target.value })
+                                                            }
+                                                        />
+                                                    </label>
+                                                    {issue(r, d) && (
+                                                        <>
+                                                            <label>
+                                                                Người phụ trách
+                                                                <input
+                                                                    value={d.owner}
+                                                                    onChange={(e) =>
+                                                                        edit(r.assetId, { owner: e.target.value })
+                                                                    }
+                                                                />
+                                                            </label>
+                                                            <label>
+                                                                Hạn xử lý
+                                                                <input
+                                                                    type='datetime-local'
+                                                                    value={d.due}
+                                                                    onChange={(e) =>
+                                                                        edit(r.assetId, { due: e.target.value })
+                                                                    }
+                                                                />
+                                                            </label>
+                                                        </>
+                                                    )}
+                                                </details>
+                                            )}
+                                        </>
+                                    )}
+                                </section>
+                            );
+                        })}
+                        {(count > 0 || review) && (
+                            <section className='hd-person'>
+                                {review ? (
+                                    <>
+                                        <b>
+                                            {batch.person} {batch.carrier}
+                                        </b>
+                                        <p>
+                                            {batch.when || 'Giờ hệ thống'} · {batch.note}
+                                        </p>
+                                    </>
+                                ) : (
+                                    <>
+                                        {needsPerson && (
+                                            <label>
+                                                {a === 'dispatch' ? 'Người giao' : 'Người nhận thực tế'}
+                                                <input
+                                                    value={batch.person}
+                                                    onChange={(e) => change({ person: e.target.value })}
+                                                />
+                                            </label>
+                                        )}
+                                        {needsNote && note}
+                                        <details>
+                                            <summary>
+                                                Thời điểm, ảnh{!needsNote ? ' và ghi chú' : ''}
+                                                {batch.when ? ' · ' + dayjs(batch.when).format('HH:mm DD/MM') : ''}
+                                                {batch.images.length ? ' · ' + batch.images.length + ' ảnh' : ''}
+                                            </summary>
+                                            {a === 'dispatch' && (
+                                                <label>
+                                                    Người vận chuyển
+                                                    <input
+                                                        value={batch.carrier}
+                                                        onChange={(e) => change({ carrier: e.target.value })}
+                                                    />
+                                                </label>
+                                            )}
+                                            <label>
+                                                Thời điểm thực tế (mặc định hiện tại)
+                                                <input
+                                                    type='datetime-local'
+                                                    value={batch.when}
+                                                    onChange={(e) => change({ when: e.target.value })}
+                                                />
+                                            </label>
+                                            {!needsNote && note}
+                                            {batch.images.length < 3 && (
+                                                <label className='hd-camera'>
+                                                    <Camera size={18} /> Thêm ảnh ({batch.images.length}/3)
+                                                    <input
+                                                        disabled={busy}
+                                                        type='file'
+                                                        accept='image/*'
+                                                        onChange={(e) => {
+                                                            const file = e.target.files?.[0];
+                                                            if (file) void upload(file);
+                                                            e.target.value = '';
+                                                        }}
+                                                    />
+                                                </label>
+                                            )}
+                                            {failed && (
+                                                <>
+                                                    <button onClick={() => upload(failed)}>Thử lại ảnh</button>
+                                                    <button
+                                                        onClick={() => {
+                                                            retry(undefined);
+                                                            alert('');
+                                                        }}
+                                                    >
+                                                        Bỏ ảnh
+                                                    </button>
+                                                </>
+                                            )}
+                                        </details>
+                                    </>
+                                )}
+                                {batch.images.map((src, i) => (
+                                    <div key={src} className='hd-flex'>
+                                        <img width={80} src={src} alt='Bàn giao' />
+                                        {!review && (
+                                            <button
+                                                onClick={() =>
+                                                    change({ images: batch.images.filter((_, j) => i !== j) })
+                                                }
                                             >
                                                 Bỏ ảnh
                                             </button>
-                                        </>
-                                    )}
-                                </details>
-                            </>
+                                        )}
+                                    </div>
+                                ))}
+                            </section>
                         )}
-                        {batch.images.map((src, i) => (
-                            <div key={src} className='hd-flex'>
-                                <img width={80} src={src} alt='Bàn giao' />
-                                {!review && (
-                                    <button onClick={() => change({ images: batch.images.filter((_, j) => i !== j) })}>
-                                        Bỏ ảnh
-                                    </button>
-                                )}
-                            </div>
-                        ))}
-                    </section>
+                    </div>
                 </div>
                 <footer>
+                    {stale && !pending && (
+                        <div role='alert'>
+                            Lệnh đã đổi. {Object.keys(items).length - count} máy không còn ở bước này.{' '}
+                            <Button
+                                onClick={() => {
+                                    change({
+                                        revision: t.revision,
+                                        items: Object.fromEntries(selected.map((r) => [r.assetId, items[r.assetId]])),
+                                    });
+                                    setPicker(false);
+                                    paginate(0);
+                                    find('');
+                                    flip(false);
+                                }}
+                            >
+                                Kiểm lại các máy còn hợp lệ
+                            </Button>
+                        </div>
+                    )}
                     {error && <div role='alert'>{error}</div>}
                     <Button
                         type='primary'
-                        block
+                        icon={review || quick ? <Check size={18} /> : undefined}
                         loading={busy}
                         disabled={!!failed || (!pending && (!count || stale))}
                         onClick={() => {
                             if (review) return void submit();
                             const err = check();
-                            if (err) return alert(err);
+                            if (err) {
+                                const row = selected.find((r) => err.startsWith(r.machineCode + ': '));
+                                if (row) {
+                                    find('');
+                                    paginate(Math.floor(rows.indexOf(row) / 10));
+                                    selectMachine(row);
+                                } else {
+                                    setPicker(false);
+                                    scroll.current?.querySelector('.hd-person')?.scrollIntoView({ block: 'nearest' });
+                                }
+                                return alert(err);
+                            }
                             if (quick) return void submit();
                             flip(true);
                         }}

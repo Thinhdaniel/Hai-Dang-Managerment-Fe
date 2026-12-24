@@ -14,6 +14,7 @@ import {
     type MenuProps,
 } from 'antd';
 import {
+    RobotOutlined,
     BellOutlined,
     ClockCircleOutlined,
     CloseOutlined,
@@ -55,9 +56,17 @@ interface AppHeaderProps {
     mobileOpen: boolean;
     headerHeight: number;
     onToggle: () => void;
+    onOpenAssistant?: () => void;
 }
 
-const AppHeader: React.FC<AppHeaderProps> = ({ collapsed, isDesktop, mobileOpen, headerHeight, onToggle }) => {
+const AppHeader: React.FC<AppHeaderProps> = ({
+    collapsed,
+    isDesktop,
+    mobileOpen,
+    headerHeight,
+    onToggle,
+    onOpenAssistant,
+}) => {
     const navigate = useNavigate();
     const { role, logout, user } = useAuth();
     const { notifications, unreadCount, markAsRead, markAllAsRead, deleteNotification, deleteAllNotifications } =
@@ -445,7 +454,7 @@ const AppHeader: React.FC<AppHeaderProps> = ({ collapsed, isDesktop, mobileOpen,
                             level={4}
                             className='app-header-title !mb-0 truncate !text-[18px] !leading-5 !font-semibold !text-slate-950'
                         >
-                            {pageMeta.title}
+                            {onOpenAssistant && !isDesktop ? 'Điều chuyển' : pageMeta.title}
                         </Title>
                     </div>
                 </div>
@@ -487,6 +496,16 @@ const AppHeader: React.FC<AppHeaderProps> = ({ collapsed, isDesktop, mobileOpen,
                     ) : null}
 
                     <InstallPrompt />
+                    {onOpenAssistant && (
+                        <Button
+                            aria-label='Mở trợ lý vận hành'
+                            title='Trợ lý vận hành'
+                            type='text'
+                            icon={<RobotOutlined />}
+                            onClick={onOpenAssistant}
+                            style={{ width: 44, height: 44, color: '#2459c4' }}
+                        />
+                    )}
 
                     {useNotificationDrawer ? (
                         <Badge count={unreadCount} size='small' offset={[-2, 2]}>

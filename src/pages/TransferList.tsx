@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { App, Button, Drawer, Pagination, Select, Spin, Input, Empty, Dropdown, Tooltip } from 'antd';
 import {
+    ArrowUpRight,
     MessageSquare,
     ScanQrCode,
     SlidersHorizontal,
@@ -211,11 +212,9 @@ export default function TransferList() {
                     <table className='tr-orders'>
                         <thead>
                             <tr>
-                                {['Lệnh / Tuyến', 'Hạn nhận', 'Trạng thái', 'Đã nhận', 'Còn lại', 'Thao tác'].map(
-                                    (x) => (
-                                        <th key={x}>{x}</th>
-                                    )
-                                )}
+                                {['Lệnh / Tuyến', 'Hạn nhận', 'Tiến độ', 'Trạng thái', 'Thao tác'].map((x) => (
+                                    <th key={x}>{x}</th>
+                                ))}
                             </tr>
                         </thead>
                         <tbody>
@@ -230,6 +229,8 @@ export default function TransferList() {
                                           : available[0];
                                 const late = isOverdue(t, now);
                                 const key = code(t);
+                                const review = t.status === 'pending' && operates(user, t.fromPlantId);
+                                const rest = pendingText(t);
                                 return (
                                     <tr key={t.id}>
                                         <td className='tr-name'>
@@ -251,28 +252,40 @@ export default function TransferList() {
                                                 <small>Chưa đặt hạn</small>
                                             )}
                                         </td>
-                                        <td className='tr-state'>
-                                            <OrderBadge order={t} />
-                                        </td>
                                         <td className='tr-progress'>
                                             <Received order={t} />
                                         </td>
-                                        <td className={'tr-rest' + (p?.issues ? ' tr-alert' : '')}>{pendingText(t)}</td>
+                                        <td className='tr-state'>
+                                            <OrderBadge order={t} />
+                                            {rest !== 'Đã nhận đủ' && rest !== 'Chưa xuất máy' && (
+                                                <small className={p?.issues ? 'tr-alert' : ''} title={rest}>
+                                                    {rest}
+                                                </small>
+                                            )}
+                                        </td>
                                         <td className='tr-cta'>
                                             <div className='tr-tools'>
-                                                <Button
-                                                    className={action ? 'tr-ready' : ''}
-                                                    type={action ? 'primary' : 'default'}
-                                                    onClick={() =>
-                                                        action ? start({ order: t, action }) : navigate(url(t.id))
-                                                    }
-                                                >
-                                                    {action
-                                                        ? actionLabel(t, action)
-                                                        : t.status === 'pending' && operates(user, t.fromPlantId)
-                                                          ? 'Xem duyệt'
-                                                          : 'Chi tiết'}
-                                                </Button>
+                                                {action || review ? (
+                                                    <Button
+                                                        className={action ? 'tr-ready' : ''}
+                                                        type={action ? 'primary' : 'default'}
+                                                        onClick={() =>
+                                                            action ? start({ order: t, action }) : navigate(url(t.id))
+                                                        }
+                                                    >
+                                                        {action ? actionLabel(t, action) : 'Xem duyệt'}
+                                                    </Button>
+                                                ) : (
+                                                    <Tooltip title='Xem chi tiết'>
+                                                        <Link
+                                                            className='tr-open'
+                                                            aria-label={'Xem chi tiết ' + key}
+                                                            to={url(t.id)}
+                                                        >
+                                                            <ArrowUpRight size={19} />
+                                                        </Link>
+                                                    </Tooltip>
+                                                )}
                                                 <Dropdown
                                                     trigger={['click']}
                                                     menu={{
