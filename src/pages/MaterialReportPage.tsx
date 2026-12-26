@@ -44,6 +44,9 @@ import {
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import PageHeader from '../components/shared/PageHeader';
+import { useSearchParams } from 'react-router-dom';
+import { requireDirectorUp } from '../core/constants/navAccess';
+import MaterialExecutive from './MaterialExecutive';
 import EChart, { type ECharts, type EChartsCoreOption } from '../components/charts/EChart';
 import {
     CHART_SEMANTIC,
@@ -137,6 +140,7 @@ const STATUS_LABEL: Record<string, { label: string; color: string }> = {
     in_progress: { label: 'Đang lên đơn', color: 'blue' },
     ordered: { label: 'Đã đặt hàng', color: 'processing' },
     received: { label: 'Đã nhận', color: 'success' },
+    partially_received: { label: 'Nhận một phần', color: 'processing' },
     cancelled: { label: 'Đã hủy', color: 'error' },
     distributed: { label: 'Đã xuất', color: 'processing' },
 };
@@ -199,6 +203,26 @@ const renderStatus = (status?: string) => {
 };
 
 export default function MaterialReportPage() {
+    const { user } = useAuth();
+    const [params, setParams] = useSearchParams();
+    if (!requireDirectorUp(user)) return <DetailedMaterialReport />;
+    const details = params.get('view') === 'detail';
+    return <>
+        <Segmented
+            className="mx-report-mode"
+            options={[{ value: 'executive', label: 'Điều hành' }, { value: 'detail', label: 'Báo cáo chi tiết' }]}
+            value={details ? 'detail' : 'executive'}
+            onChange={(value) => setParams(prev => {
+                const next = new URLSearchParams(prev);
+                next.set('view', String(value));
+                return next;
+            })}
+        />
+        {details ? <DetailedMaterialReport /> : <MaterialExecutive />}
+    </>;
+}
+
+function DetailedMaterialReport() {
     const { message } = App.useApp();
     const { user } = useAuth();
     const screens = useBreakpoint();
@@ -296,14 +320,22 @@ export default function MaterialReportPage() {
 
     const distributionDetailQuery = useQuery({
         queryKey: ['material-report-distribution-detail', params],
-        queryFn: () =>
-            distributionService.getAll({
-                startDate: params.startDate,
-                endDate: params.endDate,
-                toPlantId: params.plantId,
-                page: 1,
-                limit: 200,
-            }),
+        queryFn: async () => {
+            const rows: Distribution[] = [];
+            for (let page = 1; ; page++) {
+                const response = await distributionService.getAll({
+                    startDate: params.startDate, endDate: params.endDate,
+                    toPlantId: params.plantId, page, limit: 200,
+                });
+                rows.push(...normalizeList<Distribution>(response));
+                if (Array.isArray(response) || page >= response.totalPages || !response.data.length) break;
+            }
+            return rows.filter((row) => ['confirmed', 'distributed'].includes(row.status))
+                .map((row) => ({ ...row, items: row.items.filter((item) =>
+                    (!params.materialId || item.materialId === params.materialId) &&
+                    (!params.category || item.material?.category === params.category)) }))
+                .filter((row) => row.items.length);
+        },
         staleTime: 60_000,
     });
 
@@ -335,7 +367,7 @@ export default function MaterialReportPage() {
         supplierQuery.isError ||
         priceQuery.isError ||
         distributionQuery.isError ||
-        costFlowByPlantQuery.isError;
+        costFlowByPlantQuery.isError || distributionDetailQuery.isError;
 
     const categoryOptions = useMemo(
         () =>
@@ -457,18 +489,18 @@ export default function MaterialReportPage() {
                 }),
         },
         {
-            title: 'Net sau hoàn trả',
+            title: 'Mua thuần',
             value: summary?.totalNetPurchaseCost ?? 0,
             previousValue: prevSummary ? (prevSummary.totalNetPurchaseCost ?? 0) : undefined,
             formatter: fmtCurrency,
             icon: <LineChartOutlined />,
             color: '#52c41a',
-            hint: 'Chi phí mua vật tư sau khi trừ hoàn trả hoặc điều chỉnh nếu có.',
+            hint: 'Giá trị thực nhận có VAT trừ giá trị trả nhà cung cấp trong kỳ, kể cả trả đơn kỳ trước.',
             onClick: () =>
                 setDrilldown({
                     kind: 'purchase',
-                    title: 'Chi tiết net sau hoàn trả',
-                    description: 'Các đơn mua vật tư sau khi tính hoàn trả/điều chỉnh nếu có.',
+                    title: 'Chi tiết mua thuần',
+                    description: 'Thực nhận có VAT trừ trả nhà cung cấp trong kỳ.',
                     rows: filteredPurchaseDetails,
                     loading: priceQuery.isLoading,
                 }),
@@ -479,7 +511,7 @@ export default function MaterialReportPage() {
             formatter: fmtCurrency,
             icon: <AlertOutlined />,
             color: (summary?.totalPriceVariance ?? 0) > 0 ? '#f5222d' : '#52c41a',
-            hint: 'Chênh lệch giữa giá dự kiến/tham chiếu và giá thực tế sau hoàn trả.',
+            hint: 'Chênh lệch so với giá đề xuất trên cùng số lượng thực nhận. Không gồm trả hàng.',
             onClick: () =>
                 setDrilldown({
                     kind: 'purchase',
@@ -653,11 +685,7 @@ export default function MaterialReportPage() {
                             value={filters.status}
                             onChange={(status) => setFilters((current) => ({ ...current, status }))}
                             options={Object.entries(STATUS_LABEL)
-                                .filter(([status]) =>
-                                    ['draft', 'confirmed', 'in_progress', 'ordered', 'received', 'cancelled'].includes(
-                                        status
-                                    )
-                                )
+                                .filter(([status]) => ['partially_received', 'received'].includes(status))
                                 .map(([value, info]) => ({ label: info.label, value }))}
                         />
                     </div>
@@ -689,11 +717,18 @@ export default function MaterialReportPage() {
                     action={<Button onClick={handleRefresh}>Thử lại</Button>}
                 />
             ) : null}
+            {summary && (summary.missingPurchasePrices || summary.missingDistributionPrices) ? (
+                <Alert showIcon type='warning' title='Giá trị chưa đầy đủ'
+                    description={`Thiếu giá: ${summary.missingPurchasePrices || 0} dòng nhận hàng, ${summary.missingDistributionPrices || 0} dòng cấp phát.`} />
+            ) : null}
+            {!!summary?.legacyReceiptCount && (
+                <Alert showIcon type='info' title={`${summary.legacyReceiptCount} dòng lịch sử cần đối chiếu ngày nhận hoặc dòng trả hàng.`} />
+            )}
 
             <Row gutter={[16, 16]}>
                 <Col xs={24} lg={10} xxl={8}>
                     <div className='hd-hero-card'>
-                        <span className='hd-hero-card__title'>Chi phí mua vật tư</span>
+                        <span className='hd-hero-card__title'>Thực nhận theo đơn (có VAT)</span>
                         {summaryQuery.isLoading ? (
                             <Skeleton active paragraph={{ rows: 2 }} title={false} />
                         ) : (
@@ -705,7 +740,7 @@ export default function MaterialReportPage() {
                                     formatter={fmtCurrency}
                                 />
                                 <div className='hd-hero-card__spark'>
-                                    <Sparkline data={costTrend.map((point) => Number(point.totalAmount ?? 0))} />
+                                    <Sparkline data={costTrend.map((point) => Number(point.grossAmount ?? 0))} />
                                 </div>
                                 <div className='hd-hero-card__subs'>
                                     <button
@@ -722,7 +757,7 @@ export default function MaterialReportPage() {
                                         }
                                     >
                                         <i style={{ background: CHART_SEMANTIC.purchaseLine }} />
-                                        Net sau hoàn trả <strong>{fmtShort(summary?.totalNetPurchaseCost ?? 0)}</strong>
+                                        Trả NCC <strong>{fmtShort(summary?.totalRefund ?? 0)}</strong>
                                     </button>
                                     <button
                                         type='button'
@@ -1043,7 +1078,7 @@ function OverviewTab({
 
     const trendOption = useMemo<EChartsCoreOption>(() => {
         const many = combinedTrend.length > 18;
-        const hasCapex = combinedTrend.some((row) => row.purchaseCapex > 0);
+        const hasCapex = combinedTrend.some((row) => row.purchaseCapex !== 0);
         return {
             animationDuration: 1100,
             animationEasing: 'elasticOut',
@@ -1142,7 +1177,7 @@ function OverviewTab({
     // (gộp chung dễ gây hiểu nhầm vì cấp phát chỉ là luân chuyển nội bộ, không phải mua mới).
     // Sắp tăng dần để cơ sở mua nhiều nhất nằm trên cùng (trục category vẽ từ dưới lên).
     const plantRows = useMemo(
-        () => costFlowByPlant.filter((row) => row.purchaseCost > 0).sort((a, b) => a.purchaseCost - b.purchaseCost),
+        () => costFlowByPlant.filter((row) => row.purchaseCost !== 0).sort((a, b) => a.purchaseCost - b.purchaseCost),
         [costFlowByPlant]
     );
 
@@ -1221,8 +1256,9 @@ function OverviewTab({
     );
 
     const supplierMix = useMemo(() => {
-        const topSupplierRows = suppliers.slice(0, 5);
-        const otherSupplierTotal = suppliers.slice(5).reduce((sum, row) => sum + (row.totalAmount ?? 0), 0);
+        const positive = suppliers.filter((row) => (row.totalAmount ?? 0) > 0);
+        const topSupplierRows = positive.slice(0, 5);
+        const otherSupplierTotal = positive.slice(5).reduce((sum, row) => sum + (row.totalAmount ?? 0), 0);
         return [
             ...topSupplierRows.map((row, index) => ({
                 name: row.supplierName,
@@ -1324,11 +1360,11 @@ function OverviewTab({
                 </SectionCard>
             </Col>
             <Col xs={24} xxl={8}>
-                <SectionCard title='Tỷ trọng nhà cung cấp'>
+                <SectionCard title='Tỷ trọng NCC có mua thuần dương'>
                     <ChartFrame empty={!supplierMix.length} height={240}>
                         <div className='hd-donut-wrap report-chart-fill'>
                             <EChart option={supplierOption} height='100%' onEvents={supplierEvents} />
-                            <DonutCenter title='Tổng mua' value={fmtShort(supplierTotal)} />
+                            <DonutCenter title='Tổng dương' value={fmtShort(supplierTotal)} />
                         </div>
                     </ChartFrame>
                     <div className='report-mix-legend'>
@@ -1363,7 +1399,7 @@ function OverviewTab({
                 </SectionCard>
             </Col>
             <Col xs={24} xl={14}>
-                <SectionCard title='Chi phí mua vật tư theo cơ sở'>
+                <SectionCard title='Mua thuần theo cơ sở'>
                     {plantRows.length ? (
                         <>
                             <EChart
@@ -1576,7 +1612,7 @@ function SupplierPriceTab({
 }) {
     const screens = useBreakpoint();
     const isMobile = !screens.md;
-    const totalSupplierCost = suppliers.reduce((sum, row) => sum + (row.totalAmount ?? 0), 0);
+    const totalSupplierCost = suppliers.some((row) => (row.totalAmount ?? 0) < 0) ? 0 : suppliers.reduce((sum, row) => sum + (row.totalAmount ?? 0), 0);
     const supplierColumns: ColumnsType<SupplierReportRow> = [
         { title: 'Nhà cung cấp', dataIndex: 'supplierName', ellipsis: true },
         {
@@ -1588,7 +1624,7 @@ function SupplierPriceTab({
             sorter: (a, b) => (a.orderCount ?? 0) - (b.orderCount ?? 0),
         },
         {
-            title: 'Tổng tiền',
+            title: 'Mua thuần',
             dataIndex: 'totalAmount',
             width: 160,
             align: 'right',
@@ -1623,11 +1659,11 @@ function SupplierPriceTab({
             render: (value) => fmtCurrency(value),
         },
         {
-            title: 'Thực tế net',
-            dataIndex: 'netActual',
+            title: 'Thực nhận',
+            dataIndex: 'actualTotal',
             width: 150,
             align: 'right',
-            render: (_value, row) => fmtCurrency(row.netActual ?? row.actualTotal ?? 0),
+            render: (_value, row) => fmtCurrency(row.actualTotal ?? 0),
         },
         {
             title: 'Chênh lệch',
@@ -1854,7 +1890,7 @@ function DetailTab({
             render: (value) => fmtCurrency(value ?? 0),
         },
         {
-            title: 'Thực tế net',
+            title: 'Mua thuần',
             dataIndex: 'netActual',
             width: 150,
             align: 'right',
@@ -1862,9 +1898,9 @@ function DetailTab({
         },
         { title: 'Trạng thái', dataIndex: 'status', width: 140, responsive: ['sm'], render: renderStatus },
         {
-            title: 'Ngày nhận',
+            title: 'Nhận cuối trong kỳ',
             dataIndex: 'receivedAt',
-            width: 140,
+            width: 170,
             responsive: ['md'],
             render: (value) => (value ? dayjs(value).format('DD/MM/YYYY') : '-'),
         },
@@ -2118,8 +2154,10 @@ function MaterialDrilldownDrawer({
         { title: 'Mã PO', dataIndex: 'orderCode', width: 140, render: (value) => <Text code>{value || '-'}</Text> },
         { title: 'Nhà cung cấp', dataIndex: 'supplierName', ellipsis: true },
         { title: 'Dự tính', dataIndex: 'estimatedTotal', width: 130, align: 'right', render: fmtCurrency },
+        { title: 'Thực nhận', dataIndex: 'actualTotal', width: 130, align: 'right', render: fmtCurrency },
+        { title: 'Trả NCC', dataIndex: 'refundTotal', width: 120, align: 'right', render: fmtCurrency },
         {
-            title: 'Thực tế net',
+            title: 'Mua thuần',
             dataIndex: 'netActual',
             width: 140,
             align: 'right',

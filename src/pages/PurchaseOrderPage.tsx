@@ -363,7 +363,7 @@ type DrawerProps = {
     isCS1Director: boolean;
     onClose: () => void;
     onConfirm: (id: string) => void;
-    onReceive: (id: string, payload: ReceivePurchaseOrderPayload) => Promise<void>;
+    onReceive: (id: string, payload: ReceivePurchaseOrderPayload) => Promise<boolean>;
     onDelete: (id: string) => void;
     onExport: (id: string, code: string) => void;
     confirmingId: string | null;
@@ -387,10 +387,13 @@ const DetailDrawer: React.FC<DrawerProps> = ({
     const queryClient = useQueryClient();
     const [editedItems, setEditedItems] = useState<Record<number, Partial<PurchaseOrderItemUpdate>>>({});
     const [hasEdit, setHasEdit] = useState(false);
+    const receiveKey = React.useRef<string | undefined>(undefined);
+    const returnKey = React.useRef<string | undefined>(undefined);
     const [returnOpen, setReturnOpen] = useState(false);
     const [returnNote, setReturnNote] = useState('');
     const [returnItems, setReturnItems] = useState<
         Array<{
+            sourceItemIndex: number;
             materialId?: string;
             materialName: string;
             unit: string;
@@ -421,6 +424,9 @@ const DetailDrawer: React.FC<DrawerProps> = ({
         mutationFn: returnRecordService.create,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
+            queryClient.invalidateQueries({ queryKey: ['materials', 'inventory'] });
+            queryClient.invalidateQueries({ predicate: ({ queryKey }) =>
+                /^(material-report-|facility-cost-report)/.test(String(queryKey[0])) });
             queryClient.invalidateQueries({ queryKey: ['returns', record?.id] });
             message.success('Tạo phiếu trả hàng thành công');
             setReturnOpen(false);
@@ -533,7 +539,7 @@ const DetailDrawer: React.FC<DrawerProps> = ({
         onError: (e: any) => message.error(e?.message || 'Không thể hủy dòng vật tư'),
     });
 
-    const { data: returnRecords = [] } = useQuery({
+    const { data: returnRecords = [], isFetching: loadingReturns, isError: returnsFailed } = useQuery({
         queryKey: ['returns', record?.id],
         queryFn: () => returnRecordService.getByPurchaseOrder(record!.id),
         enabled: !!record?.id && record?.status === 'received',
@@ -562,12 +568,16 @@ const DetailDrawer: React.FC<DrawerProps> = ({
         return list.map((m: any) => ({ value: m.id, label: `${m.code || 'NO-CODE'} - ${m.name}` }));
     }, [materialResp]);
 
-    // Map materialId → { totalReturned, reasons }
+    // Key by original order line: the same code may have multiple suppliers and prices.
     const returnedMap = useMemo(() => {
         const map = new Map<string, { qty: number; reasons: string[] }>();
         (returnRecords as any[]).forEach((rr: any) => {
             (rr.items ?? []).forEach((item: any) => {
-                const key = String(item.materialId ?? item.materialName);
+                const index = item.sourceItemIndex ?? record?.items.findIndex((source) =>
+                    (source.materialId && item.materialId ? source.materialId === item.materialId : source.materialName === item.materialName) &&
+                    (!item.supplierId || source.supplierId === item.supplierId) &&
+                    source.unitPrice === item.unitPrice && source.vatRate === item.vatRate);
+                const key = String(index);
                 const cur = map.get(key) ?? { qty: 0, reasons: [] };
                 cur.qty += item.quantityReturned ?? 0;
                 if (item.reason) cur.reasons.push(item.reason);
@@ -575,28 +585,15 @@ const DetailDrawer: React.FC<DrawerProps> = ({
             });
         });
         return map;
-    }, [returnRecords]);
+    }, [returnRecords, record]);
 
-    const getReturnItemKey = (
-        item: Pick<PurchaseOrderItem, 'materialId' | 'materialName'> | { materialId?: string; materialName?: string }
-    ) => String(item.materialId ?? item.materialName ?? '');
-
-    const getReturnRemaining = (item: PurchaseOrderItem) => {
-        const key = getReturnItemKey(item);
-        const received = Number(item.quantityReceived ?? item.quantityOrdered ?? item.quantityRequested ?? 0);
-        const returned = returnedMap.get(key)?.qty ?? 0;
-        return Math.max(0, Number((received - returned).toFixed(2)));
+    const getReturnRemaining = (index: number) => {
+        const item = record?.items[index];
+        if (!item || item.lineStatus === 'cancelled') return 0;
+        const returned = returnedMap.get(String(index))?.qty ?? 0;
+        return Math.max(0, Number((Number(item.quantityReceived ?? 0) - returned).toFixed(2)));
     };
-
-    const getSelectedReturnRemaining = (item: {
-        materialId?: string;
-        materialName?: string;
-        quantityReturned: number;
-    }) => {
-        const key = getReturnItemKey(item);
-        const sourceItem = record?.items.find((poItem) => getReturnItemKey(poItem) === key);
-        return sourceItem ? getReturnRemaining(sourceItem) : item.quantityReturned;
-    };
+    const getSelectedReturnRemaining = (item: {sourceItemIndex: number}) => getReturnRemaining(item.sourceItemIndex);
 
     const openShortages = useMemo<PurchaseShortage[]>(() => {
         if (!record) return [];
@@ -620,7 +617,7 @@ const DetailDrawer: React.FC<DrawerProps> = ({
             .map((item, index) => {
                 const ordered = item.quantityOrdered ?? item.quantityRequested ?? 0;
                 const received = item.quantityReceived ?? 0;
-                const remaining = Math.max(0, ordered - received);
+                const remaining = Math.max(0, Number((ordered - received).toFixed(2)));
                 return { ...item, index, ordered, received, remaining };
             })
             .filter((item) => item.lineStatus !== 'cancelled');
@@ -660,6 +657,7 @@ const DetailDrawer: React.FC<DrawerProps> = ({
     };
 
     const resetReceiveForm = () => {
+        receiveKey.current = undefined;
         setReceiveItems({});
         setReceiveShortageMarks({});
         setShortageAllocations({});
@@ -767,11 +765,13 @@ const DetailDrawer: React.FC<DrawerProps> = ({
             return;
         }
 
-        await onReceive(record.id, {
+        const done = await onReceive(record.id, {
+            requestId: (receiveKey.current ??= crypto.randomUUID()),
             receiptScanId: appliedReceiptScanId,
             items,
             shortageAllocations: allocations,
         });
+        if (!done) return;
         setReceiveOpen(false);
         resetReceiveForm();
     };
@@ -886,7 +886,7 @@ const DetailDrawer: React.FC<DrawerProps> = ({
             key: 'name',
             width: 180,
             render: (_: any, r: any) => {
-                const key = String(r.materialId ?? r.materialName);
+                const key = String(r._idx);
                 const ret = returnedMap.get(key);
                 const sourceLines = Array.isArray(r.sourceLines) ? r.sourceLines : [];
                 const sourceTitle = sourceLines.length
@@ -995,7 +995,8 @@ const DetailDrawer: React.FC<DrawerProps> = ({
                 return missing > 0 ? <Text type='danger'>{fmtNum(missing)}</Text> : <Text type='success'>0</Text>;
             },
         },
-        { title: 'ĐVT', dataIndex: 'unit', key: 'unit', width: 60 },
+        { title: 'ĐVT mua', key: 'unit', width: 108, render: (_, row) => row.stockUnit && row.stockUnit !== row.unit
+            ? <span>1 {row.unit} = {row.unitsPerPurchase} {row.stockUnit}</span> : row.unit },
         {
             title: 'SL đặt',
             key: 'qtyO',
@@ -1246,7 +1247,7 @@ const DetailDrawer: React.FC<DrawerProps> = ({
                                 </Button>
                             )}
                             {record.status === 'received' && isCS1Manager && (
-                                <Button icon={<RollbackOutlined />} danger onClick={() => setReturnOpen(true)}>
+                                <Button icon={<RollbackOutlined />} danger onClick={() => { returnKey.current = undefined; setReturnOpen(true); }}>
                                     Trả hàng NCC
                                 </Button>
                             )}
@@ -1304,7 +1305,7 @@ const DetailDrawer: React.FC<DrawerProps> = ({
                             rowClassName={(r) =>
                                 r.lineStatus === 'cancelled'
                                     ? 'bg-slate-50 opacity-70'
-                                    : returnedMap.has(String(r.materialId ?? r.materialName))
+                                    : returnedMap.has(String(r._idx))
                                       ? 'bg-red-50/40'
                                       : ''
                             }
@@ -1811,7 +1812,11 @@ const DetailDrawer: React.FC<DrawerProps> = ({
                                     />
                                 ),
                             },
-                            { title: 'ĐVT', dataIndex: 'unit', width: 70 },
+                            { title: 'ĐVT mua', dataIndex: 'unit', width: 90 },
+                            { title: 'Quy đổi tồn', width: 120, render: (_, row) =>
+                                row.stockUnit && row.stockUnit !== row.unit
+                                    ? <strong>{fmtNum((receiveItems[row.index] || 0) * (row.unitsPerPurchase || 1))} {row.stockUnit}</strong>
+                                    : '–' },
                         ]}
                     />
 
@@ -1980,34 +1985,20 @@ const DetailDrawer: React.FC<DrawerProps> = ({
                 }
                 width={860}
                 okText='Xác nhận trả hàng'
-                okButtonProps={{ danger: true, loading: returnMut.isPending, disabled: !returnItems.length }}
+                okButtonProps={{ danger: true, loading: returnMut.isPending, disabled: !returnItems.length || loadingReturns || returnsFailed }}
                 onOk={() => {
                     if (!record) return;
-                    const requestedByKey = new Map<string, number>();
-                    for (const item of returnItems) {
-                        const key = getReturnItemKey(item);
-                        requestedByKey.set(
-                            key,
-                            Number(((requestedByKey.get(key) ?? 0) + Number(item.quantityReturned ?? 0)).toFixed(2))
-                        );
-                    }
-                    for (const [key, requestedQty] of requestedByKey.entries()) {
-                        const sourceItem = record.items.find((item) => getReturnItemKey(item) === key);
-                        if (!sourceItem) {
-                            message.error('Vật tư trả không nằm trong đơn mua');
-                            return;
+                        for (const item of returnItems) {
+                            if (!item.quantityReturned || item.quantityReturned > getReturnRemaining(item.sourceItemIndex)) {
+                                message.error('Kiểm tra lại số lượng trả: ' + item.materialName);
+                                return;
+                            }
                         }
-                        const remaining = getReturnRemaining(sourceItem);
-                        if (requestedQty > remaining) {
-                            message.error(
-                                `Số lượng trả của ${sourceItem.materialName} vượt quá số lượng còn được trả (${fmtNum(remaining)})`
-                            );
-                            return;
-                        }
-                    }
                     returnMut.mutate({
+                        requestId: (returnKey.current ??= crypto.randomUUID()),
                         purchaseOrderId: record.id,
                         items: returnItems.map((i) => ({
+                                sourceItemIndex: i.sourceItemIndex,
                             materialId: i.materialId,
                             materialName: i.materialName,
                             unit: i.unit,
@@ -2023,21 +2014,22 @@ const DetailDrawer: React.FC<DrawerProps> = ({
             >
                 <div className='flex flex-col gap-4 py-2'>
                     {/* Pre-fill từ PO items */}
-                    {returnItems.length === 0 && (
+                    {returnsFailed && <Alert type='error' message='Không tải được lịch sử trả hàng. Vui lòng tải lại.' />}
                         <div className='rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-700'>
                             Chọn mặt hàng cần trả từ đơn hàng <strong>{record?.orderCode}</strong>:
                             <div className='mt-2 flex flex-wrap gap-2'>
                                 {(record?.items ?? []).map((item, idx) => {
-                                    const remaining = getReturnRemaining(item);
+                                    const remaining = getReturnRemaining(idx);
                                     return (
                                         <Button
                                             key={idx}
                                             size='small'
-                                            disabled={remaining <= 0}
+                                            disabled={remaining <= 0 || loadingReturns || returnsFailed || returnItems.some((row) => row.sourceItemIndex === idx)}
                                             onClick={() =>
                                                 setReturnItems((p) => [
                                                     ...p,
                                                     {
+                                                        sourceItemIndex: idx,
                                                         materialId: item.materialId,
                                                         materialName: item.materialName || '',
                                                         unit: item.unit || '',
@@ -2057,7 +2049,7 @@ const DetailDrawer: React.FC<DrawerProps> = ({
                                 })}
                             </div>
                         </div>
-                    )}
+
 
                     {/* Items table */}
                     {returnItems.length > 0 && (
@@ -2098,8 +2090,9 @@ const DetailDrawer: React.FC<DrawerProps> = ({
                                                 <td className='px-3 py-2'>{item.unit}</td>
                                                 <td className='px-3 py-2'>
                                                     <InputNumber
-                                                        min={1}
-                                                        max={maxReturnQty || undefined}
+                                                            min={0.01}
+                                                            precision={2}
+                                                            max={maxReturnQty}
                                                         size='small'
                                                         style={{ width: 80 }}
                                                         value={item.quantityReturned}
@@ -2113,38 +2106,10 @@ const DetailDrawer: React.FC<DrawerProps> = ({
                                                     />
                                                 </td>
                                                 <td className='px-3 py-2'>
-                                                    <InputNumber
-                                                        min={0}
-                                                        size='small'
-                                                        style={{ width: 100 }}
-                                                        value={item.unitPrice}
-                                                        formatter={(v) =>
-                                                            `${v ?? ''}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-                                                        }
-                                                        onChange={(v) =>
-                                                            setReturnItems((p) =>
-                                                                p.map((r, i) =>
-                                                                    i === idx ? { ...r, unitPrice: v ?? 0 } : r
-                                                                )
-                                                            )
-                                                        }
-                                                    />
+                                                        {fmtVND(item.unitPrice)}
                                                 </td>
                                                 <td className='px-3 py-2'>
-                                                    <InputNumber
-                                                        min={0}
-                                                        max={100}
-                                                        size='small'
-                                                        style={{ width: 70 }}
-                                                        value={item.vatRate}
-                                                        onChange={(v) =>
-                                                            setReturnItems((p) =>
-                                                                p.map((r, i) =>
-                                                                    i === idx ? { ...r, vatRate: v ?? 0 } : r
-                                                                )
-                                                            )
-                                                        }
-                                                    />
+                                                        {item.vatRate}%
                                                 </td>
                                                 <td className='px-3 py-2 font-semibold text-green-700'>
                                                     {fmtVND(refund)}
@@ -2202,25 +2167,7 @@ const DetailDrawer: React.FC<DrawerProps> = ({
 
                     {returnItems.length > 0 && (
                         <div className='flex items-center gap-3'>
-                            <Button
-                                size='small'
-                                icon={<PlusOutlined />}
-                                onClick={() =>
-                                    setReturnItems((p) => [
-                                        ...p,
-                                        {
-                                            materialName: '',
-                                            unit: '',
-                                            quantityReturned: 1,
-                                            unitPrice: 0,
-                                            vatRate: 0,
-                                            reason: '',
-                                        },
-                                    ])
-                                }
-                            >
-                                Thêm dòng
-                            </Button>
+
                             <Input
                                 placeholder='Ghi chú phiếu trả hàng...'
                                 value={returnNote}
@@ -2383,12 +2330,16 @@ const PurchaseOrderPage: React.FC = () => {
             await invalidate(id);
             await queryClient.invalidateQueries({ queryKey: ['purchase-shortages'] });
             await queryClient.invalidateQueries({ queryKey: ['materials', 'inventory'] });
+            await queryClient.invalidateQueries({ predicate: ({ queryKey }) =>
+                /^(material-report-|facility-cost-report)/.test(String(queryKey[0])) });
             notification.success({
                 title: 'Nhận hàng thành công!',
                 description: 'Tồn kho cơ sở mua đã được cập nhật cho các vật tư đủ điều kiện.',
             });
+            return true;
         } catch (e: any) {
             message.error(e?.message ?? 'Lỗi');
+            return false;
         } finally {
             setReceivingId(null);
         }

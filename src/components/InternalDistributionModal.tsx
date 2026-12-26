@@ -98,11 +98,15 @@ const InternalDistributionModal: React.FC<Props> = ({ open, plantId, existingDra
     const [scanReview, setScanReview] = useState<ScanReview | null>(null);
     const scanInputRef = useRef<HTMLInputElement>(null);
     const scanBusyRef = useRef(false);
+    const createKey = useRef<string | undefined>(undefined);
 
     const isDraftMode = Boolean(existingDraft);
 
     useEffect(() => {
-        if (!open) return;
+        if (!open) {
+            createKey.current = undefined;
+            return;
+        }
         setRows([newRow()]);
         setScanReview(null);
         if (!existingDraft) {
@@ -204,7 +208,10 @@ const InternalDistributionModal: React.FC<Props> = ({ open, plantId, existingDra
             const match = matchByIndex[index];
             const inStock = Boolean(match?.materialId && inventoryMap.has(match.materialId));
             // Chỉ tự điền khi danh mục khớp CHẮC và vật tư CÒN TỒN ở cơ sở.
-            const autofill = inStock && match!.status === 'matched' && (match!.confidence ?? 0) >= 90;
+            const catalog = inStock ? inventoryMap.get(match!.materialId!)?.material : undefined;
+            const unitMismatch = !!catalog?.purchasePack &&
+                item.unit?.trim().toLowerCase() !== catalog.unit.trim().toLowerCase();
+            const autofill = !unitMismatch && inStock && match!.status === 'matched' && (match!.confidence ?? 0) >= 90;
             const inv = autofill ? inventoryMap.get(match!.materialId!) : undefined;
             const noteFromOcr = [item.verifyNote ? `⚠ ${item.verifyNote}` : '', item.note].filter(Boolean).join(' · ');
             if (autofill) autofilled += 1;
@@ -214,11 +221,11 @@ const InternalDistributionModal: React.FC<Props> = ({ open, plantId, existingDra
             return {
                 key: rowKey(),
                 materialId: autofill ? match!.materialId : undefined,
-                quantity: autofill ? Math.min(qty, inv?.currentStock ?? qty) : qty,
+                quantity: unitMismatch ? 0 : autofill ? Math.min(qty, inv?.currentStock ?? qty) : qty,
                 // Đọc đủ đơn giá + VAT từ phiếu (không có thì để 0 cho người sửa).
-                unitPrice: item.unitPrice != null && Number(item.unitPrice) >= 0 ? Number(item.unitPrice) : 0,
+                unitPrice: !unitMismatch && item.unitPrice != null && Number(item.unitPrice) >= 0 ? Number(item.unitPrice) : 0,
                 vatRate: item.vatRate != null && Number(item.vatRate) >= 0 ? Number(item.vatRate) : 0,
-                note: noteFromOcr,
+                note: unitMismatch ? `Kiểm tra quy đổi: phiếu ghi ${qty} ${item.unit || '(chưa rõ đơn vị)'}. ${noteFromOcr}` : noteFromOcr,
                 scanName: autofill ? undefined : item.materialName,
             };
         });
@@ -380,12 +387,14 @@ const InternalDistributionModal: React.FC<Props> = ({ open, plantId, existingDra
             queryClient.invalidateQueries({ queryKey: ['materials', 'inventory'] }),
             queryClient.invalidateQueries({ queryKey: ['materials', 'distributions', 'draft-internal'] }),
             queryClient.invalidateQueries({ queryKey: ['material-custody'] }),
+            queryClient.invalidateQueries({ predicate: ({ queryKey }) => /^(material-report-|facility-cost-report)/.test(String(queryKey[0])) }),
         ]);
 
     // ── Mutation: tạo nháp (KHÔNG đóng modal, chỉ thông báo)
     const saveDraftMutation = useMutation({
         mutationFn: () =>
             distributionService.createInternal({
+                requestId: (createKey.current ??= crypto.randomUUID()),
                 requesterName: requesterName.trim(),
                 targetDepartment: targetDepartment.trim() || undefined,
                 targetLine: targetLine.trim() || undefined,
@@ -408,6 +417,7 @@ const InternalDistributionModal: React.FC<Props> = ({ open, plantId, existingDra
     const confirmMutation = useMutation({
         mutationFn: () =>
             distributionService.createInternal({
+                requestId: (createKey.current ??= crypto.randomUUID()),
                 requesterName: requesterName.trim(),
                 targetDepartment: targetDepartment.trim() || undefined,
                 targetLine: targetLine.trim() || undefined,
@@ -877,9 +887,15 @@ const InternalDistributionModal: React.FC<Props> = ({ open, plantId, existingDra
                                                 {inv?.material?.reuseTrackingMode &&
                                                 inv.material.reuseTrackingMode !== 'none' ? (
                                                     <div className='mt-1 text-[11px] font-medium text-amber-700'>
-                                                        CCDC phải theo dõi và thu hồi
+                                                        Thu hồi theo mã hàng
                                                     </div>
                                                 ) : null}
+                                                {inv?.material?.issuePolicy === 'replacement' && (
+                                                    <Tag color='gold'>Thay thế</Tag>
+                                                )}
+                                                {inv?.material?.purchasePack && (
+                                                    <div className='mt-1 text-xs text-blue-700'>Đơn giá theo {unit}</div>
+                                                )}
                                                 {row.scanName && !row.materialId && (
                                                     <div
                                                         className='mt-1 flex items-center gap-1 truncate text-[11px] text-violet-600'

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Form, Input, InputNumber, Modal, Segmented, Switch } from 'antd';
+import { App, Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
 import { DatabaseOutlined } from '@ant-design/icons';
-import type { Material, MaterialPayload } from '../core/services/material.service';
+import { issuePolicyOptions, type IssuePolicy, type Material, type MaterialPayload } from '../core/services/material.service';
 
 type MaterialFormValues = {
     name: string;
@@ -11,6 +11,10 @@ type MaterialFormValues = {
     minStockLevel?: number;
     description?: string;
     isActive?: boolean;
+    issuePolicy: IssuePolicy;
+    usePack: boolean;
+    packUnit?: string;
+    packSize?: number;
     reuseTrackingMode?: 'none' | 'quantity' | 'serialized';
     defaultReturnDays?: number;
     conditionCheckRequired?: boolean;
@@ -30,7 +34,11 @@ const MaterialFormModal: React.FC<MaterialFormModalProps> = ({ open, onClose, on
     const [form] = Form.useForm<MaterialFormValues>();
     const { message } = App.useApp();
     const [submitting, setSubmitting] = useState(false);
-    const reuseTrackingMode = Form.useWatch('reuseTrackingMode', form) || 'none';
+    const policy = Form.useWatch('issuePolicy', form);
+    const usePack = Form.useWatch('usePack', form);
+    const stockUnit = Form.useWatch('unit', form);
+    const packUnit = Form.useWatch('packUnit', form);
+    const packSize = Form.useWatch('packSize', form);
 
     useEffect(() => {
         if (!open) {
@@ -46,7 +54,12 @@ const MaterialFormModal: React.FC<MaterialFormModalProps> = ({ open, onClose, on
                 minStockLevel: initialValues.minStockLevel ?? 0,
                 description: initialValues.description,
                 isActive: initialValues.isActive,
-                reuseTrackingMode: initialValues.reuseTrackingMode || 'none',
+                issuePolicy: initialValues.issuePolicy ||
+                    (initialValues.reuseTrackingMode && initialValues.reuseTrackingMode !== 'none' ? 'recoverable' : 'consumable'),
+                usePack: !!initialValues.purchasePack,
+                packUnit: initialValues.purchasePack?.unit,
+                packSize: initialValues.purchasePack?.size,
+                reuseTrackingMode: initialValues.reuseTrackingMode === 'serialized' ? 'serialized' : 'quantity',
                 defaultReturnDays: initialValues.defaultReturnDays ?? 0,
                 conditionCheckRequired: initialValues.conditionCheckRequired === true,
             });
@@ -57,7 +70,9 @@ const MaterialFormModal: React.FC<MaterialFormModalProps> = ({ open, onClose, on
         form.setFieldsValue({
             minStockLevel: 0,
             isActive: true,
-            reuseTrackingMode: 'none',
+            issuePolicy: 'consumable',
+            usePack: false,
+            reuseTrackingMode: 'quantity',
             defaultReturnDays: 0,
             conditionCheckRequired: false,
         });
@@ -75,10 +90,11 @@ const MaterialFormModal: React.FC<MaterialFormModalProps> = ({ open, onClose, on
             minStockLevel: values.minStockLevel ?? 0,
             description: sanitizeValue(values.description) || undefined,
             isActive: values.isActive !== false,
-            reuseTrackingMode: values.reuseTrackingMode || 'none',
-            defaultReturnDays: values.reuseTrackingMode === 'none' ? 0 : (values.defaultReturnDays ?? 0),
-            conditionCheckRequired:
-                values.reuseTrackingMode === 'none' ? false : values.conditionCheckRequired === true,
+            issuePolicy: values.issuePolicy,
+            purchasePack: values.usePack ? { unit: sanitizeValue(values.packUnit), size: values.packSize! } : null,
+            reuseTrackingMode: values.issuePolicy === 'recoverable' ? values.reuseTrackingMode || 'quantity' : 'none',
+            defaultReturnDays: values.issuePolicy === 'recoverable' ? values.defaultReturnDays ?? 0 : 0,
+            conditionCheckRequired: values.issuePolicy === 'recoverable' && values.conditionCheckRequired === true,
         };
 
         try {
@@ -110,18 +126,23 @@ const MaterialFormModal: React.FC<MaterialFormModalProps> = ({ open, onClose, on
             okText={isEditMode ? 'Cập nhật' : 'Tạo mới'}
             cancelText='Hủy'
             width={680}
+            styles={{ body: { maxHeight: 'calc(100dvh - 190px)', overflowY: 'auto', paddingInline: 3 } }}
+            centered
+            okButtonProps={{ style: { minHeight: 44 } }}
+            cancelButtonProps={{ style: { minHeight: 44 } }}
             destroyOnHidden
-            maskClosable={false}
+            mask={{ closable: false }}
             className='[&_.ant-modal-content]:rounded-2xl [&_.ant-modal-content]:p-6'
         >
             <Form
                 form={form}
                 layout='vertical'
+                scrollToFirstError={{ block: 'center', focus: true }}
                 initialValues={{
                     minStockLevel: 0,
                     isActive: true,
                 }}
-                className='mt-4 flex flex-col gap-5 [&_.ant-form-item]:mb-0 [&_.ant-input]:rounded-lg [&_.ant-input-affix-wrapper]:rounded-lg [&_.ant-input-number]:!rounded-lg [&_.ant-input-number-input]:text-sm [&_.ant-switch]:bg-slate-300'
+                className='mt-3 [&_.ant-form-item]:!mb-0 [&_.ant-form-item]:min-w-0 [&_.ant-input-number]:!w-full [&_.ant-select]:!w-full'
             >
                 <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
                     <Form.Item
@@ -141,13 +162,13 @@ const MaterialFormModal: React.FC<MaterialFormModalProps> = ({ open, onClose, on
                         <Input placeholder='Ví dụ: OIL-JUKI-01' size='large' maxLength={60} />
                     </Form.Item>
 
-                    <Form.Item name='category' label='Nhóm / Category'>
+                    <Form.Item name='category' label='Nhóm vật tư'>
                         <Input placeholder='Ví dụ: Dầu nhớt' size='large' maxLength={120} />
                     </Form.Item>
 
                     <Form.Item
                         name='unit'
-                        label='Đơn vị tính'
+                        label='Đơn vị tồn và cấp'
                         rules={[{ required: true, message: 'Vui lòng nhập đơn vị tính' }]}
                     >
                         <Input placeholder='Ví dụ: Chai, Cuộn, Cái' size='large' maxLength={60} />
@@ -167,36 +188,49 @@ const MaterialFormModal: React.FC<MaterialFormModalProps> = ({ open, onClose, on
                         name='isActive'
                         label='Trạng thái'
                         valuePropName='checked'
-                        className='rounded-xl border border-slate-200 bg-slate-50 px-4 py-3'
                     >
                         <Switch checkedChildren='Hoạt động' unCheckedChildren='Ngừng' />
                     </Form.Item>
 
-                    <div className='rounded-lg border border-slate-200 bg-slate-50 p-4 md:col-span-2'>
-                        <div className='mb-3'>
-                            <div className='text-sm font-semibold text-slate-800'>Kiểm soát sau cấp phát</div>
-                            <div className='mt-1 text-xs text-slate-500'>
-                                Chọn cách theo dõi trách nhiệm và thu hồi vật tư sau khi cấp.
-                            </div>
-                        </div>
-                        <Form.Item name='reuseTrackingMode'>
-                            <Segmented
-                                block
-                                options={[
-                                    { label: 'Tiêu hao', value: 'none' },
-                                    { label: 'Theo số lượng', value: 'quantity' },
-                                    { label: 'Theo từng chiếc', value: 'serialized' },
-                                ]}
-                            />
-                        </Form.Item>
-                        {reuseTrackingMode !== 'none' ? (
+                    <div className='grid min-w-0 gap-3 border-t border-slate-200 pt-3 md:col-span-2'>
+                        <label className='flex min-h-11 items-center justify-between gap-3 text-sm font-medium text-slate-800'>
+                            Mua theo quy cách đóng gói
+                            <Form.Item name='usePack' valuePropName='checked' noStyle>
+                                <Switch aria-label='Mua theo quy cách đóng gói' />
+                            </Form.Item>
+                        </label>
+                        {usePack && (
                             <>
-                                <Alert
-                                    className='my-3'
-                                    type='info'
-                                    showIcon
-                                    message='Khi cấp vật tư này, người giữ và đợt mã hàng sẽ là thông tin bắt buộc.'
-                                />
+                                <div className='grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2'>
+                                    <Form.Item name='packUnit' label='Đơn vị mua' dependencies={['unit']}
+                                        rules={[{ required: true, whitespace: true, message: 'Nhập đơn vị mua' },
+                                            { validator: (_, value) => value && sanitizeValue(value).toLowerCase() === sanitizeValue(stockUnit).toLowerCase()
+                                                ? Promise.reject(new Error('Phải khác đơn vị tồn')) : Promise.resolve() }]}>
+                                        <Input size='large' maxLength={60} placeholder='Hộp' />
+                                    </Form.Item>
+                                    <Form.Item name='packSize' label={stockUnit && packUnit ? `Số ${stockUnit} trong 1 ${packUnit}` : 'Hệ số quy đổi'}
+                                        rules={[{ required: true, type: 'integer', min: 1, message: 'Nhập số nguyên dương' }]}>
+                                        <InputNumber min={1} size='large' className='w-full' placeholder='10' />
+                                    </Form.Item>
+                                </div>
+                                {packUnit && stockUnit && !!packSize && (
+                                    <div className='break-words rounded-md bg-blue-50 px-3 py-2 font-medium text-blue-800'>
+                                        1 {packUnit} = {packSize} {stockUnit}
+                                    </div>
+                                )}
+                            </>
+                        )}
+                        <Form.Item name='issuePolicy' label='Chính sách cấp phát' rules={[{ required: true }]}>
+                            <Select size='large' options={issuePolicyOptions} />
+                        </Form.Item>
+                        {policy === 'recoverable' ? (
+                            <>
+                                <Form.Item name='reuseTrackingMode' label='Hình thức thu hồi'>
+                                    <Select size='large' options={[
+                                        { label: 'Theo số lượng', value: 'quantity' },
+                                        { label: 'Theo từng chiếc', value: 'serialized' },
+                                    ]} />
+                                </Form.Item>
                                 <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
                                     <Form.Item name='defaultReturnDays' label='Số ngày dự kiến thu hồi'>
                                         <InputNumber min={0} max={3650} precision={0} className='w-full' size='large' />
@@ -216,7 +250,7 @@ const MaterialFormModal: React.FC<MaterialFormModalProps> = ({ open, onClose, on
 
                     <Form.Item name='description' label='Mô tả' className='md:col-span-2'>
                         <Input.TextArea
-                            rows={4}
+                            rows={2}
                             placeholder='Nhập mô tả hoặc ghi chú thêm cho vật tư...'
                             maxLength={500}
                             showCount

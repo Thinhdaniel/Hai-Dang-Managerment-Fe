@@ -130,7 +130,7 @@ export default function ReusableStockActions({
                     {value === undefined && quantity > 0 && (
                         <Form.Item
                             name='referenceUnitPrice'
-                            label='Xác nhận đơn giá tham chiếu tồn cũ (đ)'
+                            label='Xác nhận đơn giá tham chiếu của toàn bộ số tồn (đ)'
                             rules={[{ required: true }]}
                             extra='Không phát sinh chi phí mới.'
                         >
@@ -150,7 +150,7 @@ export default function ReusableStockActions({
                 title={`Lịch sử kho · ${row.materialName}`}
                 open={history}
                 onClose={() => setHistory(false)}
-                width={480}
+                size={480}
             >
                 <Space direction='vertical' size='middle' className='w-full'>
                     {historyQuery.isLoading && <div>Đang tải...</div>}

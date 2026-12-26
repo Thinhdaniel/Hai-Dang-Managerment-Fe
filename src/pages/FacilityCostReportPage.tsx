@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import dayjs, { type Dayjs } from 'dayjs';
 import {
     App,
+    Alert,
     Button,
     Card,
     Col,
@@ -347,6 +348,10 @@ export default function FacilityCostReportPage() {
                 </Card>
             ) : null}
 
+            {summary && (summary.missingDistributionPrices || summary.missingSelfPurchasePrices) ? (
+                <Alert type='warning' showIcon title='Chi phí chưa đầy đủ'
+                    description={`Thiếu giá: ${summary.missingDistributionPrices || 0} dòng cấp phát, ${summary.missingSelfPurchasePrices || 0} dòng tự mua.`} />
+            ) : null}
             <Row gutter={[16, 16]}>
                 <Col xs={24} lg={10} xxl={8}>
                     <div className='hd-hero-card'>
@@ -381,11 +386,11 @@ export default function FacilityCostReportPage() {
                                                 kind: 'plant',
                                                 title: 'Chi phí vật tư theo cơ sở',
                                                 description:
-                                                    'Vật tư CS1 cấp cho cơ sở nhận, cộng phần cơ sở được phép tự mua (vd Phú Sơn).',
+                                                    'Vật tư CS1 cấp cho cơ sở nhận, cộng phần tự mua thực nhận trừ trả NCC tại Phú Sơn, không cộng lại cấp nội bộ Phú Sơn.',
                                                 rows: costByPlant.filter(
                                                     (row) =>
-                                                        Number(row.materialDistributionCost ?? 0) +
-                                                            Number(row.materialSelfPurchaseCost ?? 0) >
+                                                        Number(row.materialDistributionCost ?? 0) !== 0 ||
+                                                            Number(row.materialSelfPurchaseCost ?? 0) !==
                                                         0
                                                 ),
                                             })
@@ -442,8 +447,8 @@ export default function FacilityCostReportPage() {
                                             'Vật tư vận hành (tiêu hao + linh kiện) CS1 cấp + phần cơ sở tự mua.',
                                         rows: costByPlant.filter(
                                             (row) =>
-                                                Number(row.materialDistributionCost ?? 0) +
-                                                    Number(row.materialSelfPurchaseCost ?? 0) >
+                                                Number(row.materialDistributionCost ?? 0) !== 0 ||
+                                                    Number(row.materialSelfPurchaseCost ?? 0) !==
                                                 0
                                         ),
                                     })
@@ -464,7 +469,7 @@ export default function FacilityCostReportPage() {
                                         kind: 'plant',
                                         title: 'Mua sắm & đầu tư (CAPEX) theo cơ sở',
                                         description: 'Máy móc + CCDC mua/cấp trong kỳ, tách khỏi chi phí vận hành.',
-                                        rows: costByPlant.filter((row) => Number(row.materialCapexCost ?? 0) > 0),
+                                        rows: costByPlant.filter((row) => Number(row.materialCapexCost ?? 0) !== 0),
                                     })
                                 }
                             />
@@ -667,7 +672,8 @@ function CostCompositionPanel({ summary }: { summary?: FacilityCostSummary }) {
         { name: 'Vật tư cơ sở tự mua', value: selfPurchaseCost, color: COST_COLORS.selfPurchase },
         { name: 'Chi phí sửa ngoài', value: repairCost, color: COST_COLORS.repair },
         { name: 'Mua sắm & đầu tư (CAPEX)', value: capexCost, color: COST_COLORS.capex },
-    ].filter((item) => item.value > 0);
+    ].filter((item) => item.value !== 0);
+    const hasCredits = mixData.some((item) => item.value < 0);
     const mixTotal = mixData.reduce((sum, item) => sum + item.value, 0);
 
     const donutOption = useMemo<EChartsCoreOption>(() => {
@@ -724,7 +730,12 @@ function CostCompositionPanel({ summary }: { summary?: FacilityCostSummary }) {
             variant='outlined'
         >
             <div className='facility-cost-donut-frame hd-donut-wrap'>
-                {mixData.length ? (
+                {hasCredits ? (
+                    <div className='text-center'>
+                        <div>Vận hành và đầu tư sau trả NCC</div>
+                        <strong>{fmtCurrency(mixTotal)}</strong>
+                    </div>
+                ) : mixData.length ? (
                     <>
                         <EChart option={donutOption} height='100%' />
                         <DonutCenter title='Tổng chi trong kỳ' value={fmtShort(mixTotal)} />
@@ -741,7 +752,7 @@ function CostCompositionPanel({ summary }: { summary?: FacilityCostSummary }) {
                             <span className='facility-cost-mix-legend__name'>{item.name}</span>
                             <span className='facility-cost-mix-legend__value'>
                                 {fmtCurrency(item.value)}
-                                <em>{mixTotal ? ` · ${((item.value / mixTotal) * 100).toFixed(1)}%` : ''}</em>
+                                <em>{!hasCredits && mixTotal ? ` · ${((item.value / mixTotal) * 100).toFixed(1)}%` : ''}</em>
                             </span>
                         </div>
                     ))}
@@ -822,7 +833,7 @@ function CostTrendChart({
         const repair = data.map((row) => Number(row.externalRepairCost ?? 0));
         // CAPEX vẽ ở stack RIÊNG cạnh cột vận hành — không cộng chung để chart không bị "độn" lại.
         const capex = data.map((row) => Number(row.materialCapexCost ?? 0));
-        const hasCapex = capex.some((value) => value > 0);
+        const hasCapex = capex.some((value) => value !== 0);
         const totals = material.map((value, index) => value + selfPurchase[index] + repair[index]);
         // Tooltip tự viết: "Tổng vận hành" KHÔNG gộp CAPEX (tránh trộn lại đúng thứ đang tách).
         const trendTooltipFormatter = (params: unknown) => {
@@ -1033,7 +1044,7 @@ function PlantCostChart({
         const repair = rows.map((row) => Number(row.externalRepairCost ?? 0));
         // CAPEX vẽ stack riêng — không cộng vào thanh chi phí vận hành.
         const capex = rows.map((row) => Number(row.materialCapexCost ?? 0));
-        const hasCapex = capex.some((value) => value > 0);
+        const hasCapex = capex.some((value) => value !== 0);
         const dot = (c: string) =>
             `<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${c};margin-right:5px"></span>`;
 
@@ -1053,7 +1064,7 @@ function PlantCostChart({
                         `<strong>${row.plantName}</strong>`,
                         `${dot(CHART_SEMANTIC.material)}Vật tư CS1 cấp cho cơ sở: <b>${fmtCurrency(row.materialDistributionCost)}</b> (${row.distributionCount} phiếu)`,
                     ];
-                    if (Number(row.materialSelfPurchaseCost ?? 0) > 0) {
+                    if (Number(row.materialSelfPurchaseCost ?? 0) !== 0) {
                         lines.push(
                             `${dot(CHART_SEMANTIC.purchaseLine)}Vật tư cơ sở tự mua: <b>${fmtCurrency(row.materialSelfPurchaseCost)}</b> (${row.selfPurchaseOrderCount} đơn)`
                         );
@@ -1062,7 +1073,7 @@ function PlantCostChart({
                         `${dot(CHART_SEMANTIC.repair)}Chi phí sửa ngoài: <b>${fmtCurrency(row.externalRepairCost)}</b> (${row.externalRepairCount} phiếu)`,
                         `Tổng chi phí vận hành: <b>${fmtCurrency(row.totalCost)}</b>`
                     );
-                    if (Number(row.materialCapexCost ?? 0) > 0) {
+                    if (Number(row.materialCapexCost ?? 0) !== 0) {
                         lines.push(
                             `${dot(CHART_SEMANTIC.capex)}Mua sắm & đầu tư (CAPEX): <b>${fmtCurrency(row.materialCapexCost)}</b> — tách riêng, không tính vào vận hành`
                         );
@@ -1275,7 +1286,7 @@ function FacilityDrilldownDrawer({
             dataIndex: 'materialSelfPurchaseCost',
             width: 140,
             align: 'right',
-            render: (value: number) => (Number(value ?? 0) > 0 ? fmtCurrency(value) : '—'),
+            render: (value: number) => (Number(value ?? 0) !== 0 ? fmtCurrency(value) : '—'),
         },
         { title: 'Sửa ngoài', dataIndex: 'externalRepairCost', width: 140, align: 'right', render: fmtCurrency },
         { title: 'Tổng vận hành', dataIndex: 'totalCost', width: 150, align: 'right', render: fmtCurrency },
@@ -1284,7 +1295,7 @@ function FacilityDrilldownDrawer({
             dataIndex: 'materialCapexCost',
             width: 150,
             align: 'right',
-            render: (value: number) => (Number(value ?? 0) > 0 ? fmtCurrency(value) : '—'),
+            render: (value: number) => (Number(value ?? 0) !== 0 ? fmtCurrency(value) : '—'),
         },
     ];
     const assetColumns: ColumnsType<TopExternalRepairAsset> = [
@@ -1324,7 +1335,7 @@ function FacilityDrilldownDrawer({
             };
             const items = [
                 { label: 'Vật tư CS1 cấp cho cơ sở', value: material, color: COST_COLORS.material },
-                ...(selfPurchase > 0
+                ...(selfPurchase !== 0
                     ? [{ label: 'Vật tư cơ sở tự mua', value: selfPurchase, color: COST_COLORS.selfPurchase }]
                     : []),
                 { label: 'Chi phí sửa ngoài', value: repair, color: COST_COLORS.repair },
@@ -1337,7 +1348,7 @@ function FacilityDrilldownDrawer({
                             <span className='facility-cost-mix-legend__name'>{item.label}</span>
                             <span className='facility-cost-mix-legend__value'>
                                 {fmtCurrency(item.value)}
-                                <em>{total ? ` · ${((item.value / total) * 100).toFixed(1)}%` : ''}</em>
+                                <em>{total > 0 && selfPurchase >= 0 ? ` · ${((item.value / total) * 100).toFixed(1)}%` : ''}</em>
                             </span>
                         </div>
                     ))}
@@ -1346,7 +1357,7 @@ function FacilityDrilldownDrawer({
                         <span className='facility-cost-mix-legend__name'>Tổng chi phí kỳ</span>
                         <span className='facility-cost-mix-legend__value'>{fmtCurrency(total)}</span>
                     </div>
-                    {Number(row.materialCapexCost ?? 0) > 0 ? (
+                    {Number(row.materialCapexCost ?? 0) !== 0 ? (
                         <div className='facility-cost-period-detail__row'>
                             <span className='facility-cost-mix-legend__dot' style={{ background: COST_COLORS.capex }} />
                             <span className='facility-cost-mix-legend__name'>
@@ -1389,7 +1400,7 @@ function FacilityDrilldownDrawer({
             };
             const breakdown = [
                 { label: 'Vật tư CS1 cấp cho cơ sở', value: material, color: COST_COLORS.material },
-                ...(selfPurchase > 0
+                ...(selfPurchase !== 0
                     ? [{ label: 'Vật tư cơ sở tự mua', value: selfPurchase, color: COST_COLORS.selfPurchase }]
                     : []),
                 { label: 'Chi phí sửa ngoài', value: repair, color: COST_COLORS.repair },
@@ -1402,7 +1413,7 @@ function FacilityDrilldownDrawer({
                             <span className='facility-cost-mix-legend__name'>{item.label}</span>
                             <span className='facility-cost-mix-legend__value'>
                                 {fmtCurrency(item.value)}
-                                <em>{total ? ` · ${((item.value / total) * 100).toFixed(1)}%` : ''}</em>
+                                <em>{total > 0 && selfPurchase >= 0 ? ` · ${((item.value / total) * 100).toFixed(1)}%` : ''}</em>
                             </span>
                         </div>
                     ))}
@@ -1411,7 +1422,7 @@ function FacilityDrilldownDrawer({
                         <span className='facility-cost-mix-legend__name'>Tổng chi phí</span>
                         <span className='facility-cost-mix-legend__value'>{fmtCurrency(total)}</span>
                     </div>
-                    {Number(row.materialCapexCost ?? 0) > 0 ? (
+                    {Number(row.materialCapexCost ?? 0) !== 0 ? (
                         <div className='facility-cost-period-detail__row'>
                             <span className='facility-cost-mix-legend__dot' style={{ background: COST_COLORS.capex }} />
                             <span className='facility-cost-mix-legend__name'>

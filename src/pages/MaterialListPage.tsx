@@ -40,7 +40,7 @@ import type {
     MaterialListApiResponse,
     MaterialPayload,
 } from '../core/services/material.service';
-import { inventoryService, materialReportService, materialService } from '../core/services/material.service';
+import { inventoryService, materialReportService, materialService, ISSUE_POLICY_LABEL, issuePolicyOptions } from '../core/services/material.service';
 import type { PaginatedResponse } from '../core/types';
 
 const MaterialFormModal = lazy(() => import('../components/MaterialFormModal'));
@@ -68,6 +68,7 @@ const PAGE_ANIM = `
 type MaterialStatusFilterValue = 'all' | 'active' | 'inactive';
 
 type MaterialFilterState = {
+    issuePolicy?: Material['issuePolicy'];
     search: string;
     category?: string;
     isActive?: boolean;
@@ -141,6 +142,17 @@ const resolveErrorMessage = (error: unknown, fallbackMessage: string) => {
 };
 
 const formatNumber = (value?: number) => (value ?? 0).toLocaleString('vi-VN');
+
+const policyOf = (m: Material) => m.issuePolicy ||
+    (m.reuseTrackingMode && m.reuseTrackingMode !== 'none' ? 'recoverable' : 'consumable');
+
+const policyTag = (m: Material) => {
+    const policy = policyOf(m);
+    const label = m.reuseTrackingMode === 'serialized' ? 'Thu hồi từng chiếc' : ISSUE_POLICY_LABEL[policy];
+    return <Tag color={{ recoverable: 'cyan', replacement: 'gold', consumable: 'default' }[policy]} className='m-0 w-fit'>{label}</Tag>;
+};
+
+const packLabel = (m: Material) => m.purchasePack ? `1 ${m.purchasePack.unit} = ${m.purchasePack.size} ${m.unit}` : m.unit;
 
 const MaterialListPage: React.FC = () => {
     const queryClient = useQueryClient();
@@ -245,6 +257,7 @@ const MaterialListPage: React.FC = () => {
         mutationFn: ({ id, data }: { id: string; data: MaterialPayload }) => materialService.update(id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['materials'] });
+            queryClient.invalidateQueries({ queryKey: ['material-custody'] });
         },
     });
 
@@ -405,11 +418,7 @@ const MaterialListPage: React.FC = () => {
                                 Dưới ngưỡng tồn kho
                             </Tag>
                         ) : null}
-                        {record.reuseTrackingMode && record.reuseTrackingMode !== 'none' ? (
-                            <Tag color='cyan' className='mr-0 w-fit'>
-                                {record.reuseTrackingMode === 'serialized' ? 'Thu hồi từng chiếc' : 'Theo dõi thu hồi'}
-                            </Tag>
-                        ) : null}
+                        {policyTag(record)}
                     </div>
                 );
             },
@@ -425,7 +434,7 @@ const MaterialListPage: React.FC = () => {
             dataIndex: 'unit',
             key: 'unit',
             width: 130,
-            render: (value: string) => <span className='font-medium text-slate-700'>{value}</span>,
+            render: (_, row) => <span className='font-medium text-slate-700'>{packLabel(row)}</span>,
         },
         {
             title: 'NGƯỠNG TỐI THIỂU',
@@ -546,7 +555,7 @@ const MaterialListPage: React.FC = () => {
                                     onClick={async () => {
                                         try {
                                             setExporting(true);
-                                            await materialService.exportExcel();
+       await materialService.exportExcel(filters);
                                         } catch {
                                             message.error('Không thể xuất Excel');
                                         } finally {
@@ -622,6 +631,18 @@ const MaterialListPage: React.FC = () => {
                 />
 
                 <Select
+                    allowClear
+                    placeholder='Chính sách cấp phát'
+                    aria-label='Chính sách cấp phát'
+                    className='min-w-[195px]'
+                    value={filters.issuePolicy}
+                    options={issuePolicyOptions}
+                    onChange={(issuePolicy) => {
+                        setPagination((current) => ({ ...current, page: DEFAULT_PAGE }));
+                        setFilters((current) => ({ ...current, issuePolicy }));
+                    }}
+                />
+                <Select
                     value={draftFilters.status}
                     className='min-w-[160px]'
                     onChange={handleStatusChange}
@@ -672,17 +693,11 @@ const MaterialListPage: React.FC = () => {
                                                     Dưới ngưỡng
                                                 </Tag>
                                             ) : null}
-                                            {material.reuseTrackingMode && material.reuseTrackingMode !== 'none' ? (
-                                                <Tag color='cyan'>
-                                                    {material.reuseTrackingMode === 'serialized'
-                                                        ? 'Thu hồi từng chiếc'
-                                                        : 'Theo dõi thu hồi'}
-                                                </Tag>
-                                            ) : null}
+                                            {policyTag(material)}
                                         </span>
                                         <span className='material-mobile-card__meta'>
                                             <span>Nhóm: {material.category || '-'}</span>
-                                            <span>ĐVT: {material.unit}</span>
+                                            <span>ĐVT: {packLabel(material)}</span>
                                             <span>Ngưỡng: {formatNumber(material.minStockLevel)}</span>
                                         </span>
                                     </button>
@@ -830,7 +845,8 @@ const MaterialListPage: React.FC = () => {
                                 <Descriptions.Item label='Nhóm / Category'>
                                     {detailSummary.category || '-'}
                                 </Descriptions.Item>
-                                <Descriptions.Item label='Đơn vị tính'>{detailSummary.unit}</Descriptions.Item>
+                                <Descriptions.Item label='Tồn và cấp'>{detailSummary.unit}</Descriptions.Item>
+                                <Descriptions.Item label='Quy cách mua'>{packLabel(detailSummary)}</Descriptions.Item>
                                 <Descriptions.Item label='Ngưỡng tối thiểu'>
                                     {formatNumber(detailSummary.minStockLevel)}
                                 </Descriptions.Item>
@@ -842,7 +858,7 @@ const MaterialListPage: React.FC = () => {
                                         ? 'Thu hồi theo từng chiếc'
                                         : detailSummary.reuseTrackingMode === 'quantity'
                                           ? 'Thu hồi theo số lượng'
-                                          : 'Vật tư tiêu hao'}
+                                            : ISSUE_POLICY_LABEL[policyOf(detailSummary)]}
                                 </Descriptions.Item>
                                 {detailSummary.reuseTrackingMode && detailSummary.reuseTrackingMode !== 'none' ? (
                                     <Descriptions.Item label='Hạn trả mặc định'>

@@ -7,6 +7,7 @@ import {
     Alert,
     App,
     Button,
+    Checkbox,
     DatePicker,
     Descriptions,
     Drawer,
@@ -55,6 +56,7 @@ import { plantService } from '../core/services';
 import {
     materialCustodyService,
     type CustodyAssignmentStatus,
+    type CustodyView,
     type CustodyCampaignStatus,
     type CustodyHolderType,
     type CustodyResolution,
@@ -65,13 +67,15 @@ import {
 } from '../core/services/material-custody.service';
 
 const { Text } = Typography;
-const fmt = (value?: number) => Number(value || 0).toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+const fmt = (value?: number) => Number(value || 0).toLocaleString('vi-VN', { maximumFractionDigits: 6 });
 const money = (value?: number) => `${Math.round(Number(value || 0)).toLocaleString('vi-VN')} đ`;
-const date = (value?: string) => (value ? dayjs(value).format('DD/MM/YYYY') : 'Chưa đặt');
+const date = (value?: string) => (value ? new Date(value).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa đặt');
+
+const endOfVietnamDay = (day: Dayjs) => new Date(day.format('YYYY-MM-DD') + 'T23:59:59.999+07:00').toISOString();
 
 const ASSIGNMENT_STATUS: Record<CustodyAssignmentStatus, { label: string; color: string }> = {
     active: { label: 'Đang giữ', color: 'blue' },
-    partial: { label: 'Đã trả một phần', color: 'gold' },
+    partial: { label: 'Đã xử lý một phần', color: 'gold' },
     recall_due: { label: 'Chờ thu hồi', color: 'orange' },
     resolved: { label: 'Đã xử lý đủ', color: 'green' },
 };
@@ -152,6 +156,25 @@ const MaterialCustodyPage: React.FC = () => {
     const openingBalanceHolderType = Form.useWatch('holderType', openingBalanceForm) || 'employee';
 
     const effectivePlantId = (canChoosePlant && searchParams.get('plantId')) || plantId || user?.plantId;
+    const [activeTab, setActiveTab] = useState('assignments');
+    const [view, setView] = useState<CustodyView>(campaignFilter ? 'outstanding' : 'all');
+    const [searchInput, setSearchInput] = useState('');
+    const [advanced, setAdvanced] = useState(false);
+    const [checked, setChecked] = useState<string[]>([]);
+    const [confirmRows, setConfirmRows] = useState<MaterialCustodyAssignment[]>([]);
+    const resetLedger = (next: CustodyView) => {
+        setAssignmentStatus(undefined);
+        setSearchInput('');
+        setAssignmentSearch('');
+        setAssignmentPage(1);
+        setChecked([]);
+        setView(next);
+    };
+    const showCampaign = (row: MaterialUsageCampaign) => {
+        resetLedger(row.openAssignments ? 'outstanding' : 'all');
+        setActiveTab('assignments');
+        setSearchParams({ plantId: row.plantId, campaignId: row.id });
+    };
     useEffect(() => {
         setAssignmentPage(1);
         setCampaignPage(1);
@@ -179,6 +202,7 @@ const MaterialCustodyPage: React.FC = () => {
             assignmentSearch,
             assignmentStatus,
             assignmentPage,
+            view,
             campaignFilter,
         ],
         queryFn: () =>
@@ -187,6 +211,7 @@ const MaterialCustodyPage: React.FC = () => {
                 search: assignmentSearch || undefined,
                 status: assignmentStatus,
                 campaignId: campaignFilter,
+                view,
                 page: assignmentPage,
                 limit: 15,
             }),
@@ -240,6 +265,40 @@ const MaterialCustodyPage: React.FC = () => {
     const campaigns = campaignsQuery.data?.data || [];
     const recipients = recipientsQuery.data?.data || [];
     const reusableStock = reusableQuery.data || [];
+    const ledger = assignmentsQuery.data?.summary;
+    const selectedRows = assignments.filter(row => checked.includes(row.id) && row.outstandingQuantity > 0);
+    const toggleRow = (id: string) => setChecked(prev => prev.includes(id)
+        ? prev.filter(key => key !== id) : [...prev, id]);
+    useEffect(() => {
+        setChecked([]);
+        setConfirmRows([]);
+    }, [effectivePlantId, campaignFilter, view, assignmentSearch, assignmentStatus, assignmentPage, activeTab]);
+    useEffect(() => {
+        if (campaignFilter) setActiveTab('assignments');
+    }, [campaignFilter]);
+    useEffect(() => {
+        if (assignmentsQuery.data && assignmentPage > assignmentsQuery.data.totalPages)
+            setAssignmentPage(Math.max(1, assignmentsQuery.data.totalPages));
+    }, [assignmentsQuery.data, assignmentPage]);
+
+    const batchMutation = useMutation({
+        mutationFn: () => materialCustodyService.returnUsableBatch({
+            campaignId: confirmRows[0].campaignId,
+            items: confirmRows.map(row => ({ id: row.id, quantity: row.outstandingQuantity })),
+        }),
+        onSuccess: async ({ count }) => {
+            message.success(`Đã thu đủ ${count} dòng vào kho tái sử dụng`);
+            setConfirmRows([]);
+            setChecked([]);
+            await invalidate();
+        },
+        onError: async (err) => {
+            message.error(err.message || 'Không ghi nhận được đợt trả. Hãy kiểm tra sổ.');
+            setConfirmRows([]);
+            setChecked([]);
+            await invalidate();
+        },
+    });
 
     const resolveMutation = useMutation({
         mutationFn: (values: { quantity: number; resolution: CustodyResolution; note?: string }) =>
@@ -256,7 +315,7 @@ const MaterialCustodyPage: React.FC = () => {
         mutationFn: (values: TargetFormValues) =>
             materialCustodyService.transferAssignment(transferTarget!.id, {
                 ...values,
-                dueAt: values.dueAt?.endOf('day').toISOString(),
+                dueAt: values.dueAt ? endOfVietnamDay(values.dueAt) : undefined,
             }),
         onSuccess: async () => {
             await invalidate();
@@ -272,7 +331,7 @@ const MaterialCustodyPage: React.FC = () => {
                 ...values,
                 plantId: effectivePlantId,
                 materialId: reissueTarget!.materialId,
-                dueAt: values.dueAt?.endOf('day').toISOString(),
+                dueAt: values.dueAt ? endOfVietnamDay(values.dueAt) : undefined,
             }),
         onSuccess: async () => {
             await invalidate();
@@ -288,7 +347,7 @@ const MaterialCustodyPage: React.FC = () => {
                 ...values,
                 plantId: effectivePlantId,
                 issuedAt: values.issuedAt.startOf('day').toISOString(),
-                dueAt: values.dueAt?.endOf('day').toISOString(),
+                dueAt: values.dueAt ? endOfVietnamDay(values.dueAt) : undefined,
             }),
         onSuccess: async () => {
             await invalidate();
@@ -333,12 +392,12 @@ const MaterialCustodyPage: React.FC = () => {
     const recallMutation = useMutation({
         mutationFn: (values: { dueAt: Dayjs; note?: string }) =>
             materialCustodyService.openRecall(recallTarget!.id, {
-                dueAt: values.dueAt.endOf('day').toISOString(),
+                dueAt: endOfVietnamDay(values.dueAt),
                 note: values.note,
             }),
         onSuccess: async () => {
             await invalidate();
-            message.success('Đã mở đợt thu hồi và đánh dấu toàn bộ CCDC còn thiếu');
+            message.success('Đã mở thu hồi các dòng còn giữ');
             setRecallTarget(null);
             recallForm.resetFields();
         },
@@ -359,6 +418,7 @@ const MaterialCustodyPage: React.FC = () => {
                 campaignId: campaignFilter,
                 search: assignmentSearch || undefined,
                 status: assignmentStatus,
+                view,
             }),
         onSuccess: (blob) => {
             const url = URL.createObjectURL(blob);
@@ -375,6 +435,7 @@ const MaterialCustodyPage: React.FC = () => {
     });
 
     const openResolve = (row: MaterialCustodyAssignment) => {
+        resolveForm.resetFields();
         setResolveTarget(row);
         resolveForm.setFieldsValue({ quantity: row.outstandingQuantity, resolution: 'usable' });
     };
@@ -391,6 +452,33 @@ const MaterialCustodyPage: React.FC = () => {
         recipientForm.setFieldsValue(row || { isActive: true });
     };
 
+    const campaignActions = (row: MaterialUsageCampaign) => (
+        <div className='flex flex-wrap gap-2'>
+            <Button className='max-md:!h-11' onClick={() => showCampaign(row)}>
+                {row.openAssignments ? 'Xem còn giữ' : 'Xem sổ'}
+            </Button>
+            {row.status === 'active' ? (
+                <Button className='max-md:!h-11' icon={<RetweetOutlined />} onClick={() => {
+                    recallForm.resetFields();
+                    setRecallTarget(row);
+                    recallForm.setFieldsValue({ dueAt: dayjs().add(3, 'day') });
+                }}>Mở thu hồi</Button>
+            ) : row.status === 'recalling' && row.openAssignments === 0 ? (
+                <Popconfirm title='Đóng đợt thu hồi?' okText='Đóng đợt' cancelText='Quay lại'
+                    onConfirm={() => closeCampaignMutation.mutate(row.id)}>
+                    <Button className='max-md:!h-11' type='primary' icon={<CheckCircleOutlined />}>Đóng đợt</Button>
+                </Popconfirm>
+            ) : null}
+        </div>
+    );
+    const campaignValue = (row: MaterialUsageCampaign) => (
+        <div className='text-sm'>
+            <strong>{row.openAssignments > 0 && row.openAssignments === row.missingPriceAssignments
+                ? 'Chưa có giá' : money(row.outstandingValue)}</strong>
+            {row.overdueAssignments > 0 && <div className='text-xs font-medium text-red-700'>{row.overdueAssignments} dòng quá hạn</div>}
+            {row.missingPriceAssignments > 0 && <div className='text-xs text-amber-800'>{row.missingPriceAssignments} dòng thiếu giá</div>}
+        </div>
+    );
     const assignmentColumns: TableColumnsType<MaterialCustodyAssignment> = [
         {
             title: 'Vật tư',
@@ -444,6 +532,9 @@ const MaterialCustodyPage: React.FC = () => {
                             {fmt(row.outstandingQuantity)} {row.unit}
                         </b>
                         <Progress percent={percent} size='small' showInfo={false} />
+                        {row.outstandingQuantity > 0 && <div className='text-xs text-slate-600'>
+                            {row.unitPrice ? money(row.outstandingValue) : <span className='text-amber-800'>Thiếu giá</span>}
+                        </div>}
                     </div>
                 );
             },
@@ -514,11 +605,13 @@ const MaterialCustodyPage: React.FC = () => {
             ),
         },
         {
-            title: 'Chưa thu',
-            dataIndex: 'outstandingQuantity',
-            width: 115,
-            render: (value) => (
-                <b className={Number(value) > 0 ? 'text-orange-600' : 'text-emerald-700'}>{fmt(value)}</b>
+            title: 'Ngoài kho',
+            width: 155,
+            render: (_, row) => (
+                <div>
+                    <div className='text-xs text-slate-500'>{row.openAssignments} dòng còn giữ</div>
+                    {campaignValue(row)}
+                </div>
             ),
         },
         {
@@ -533,29 +626,8 @@ const MaterialCustodyPage: React.FC = () => {
         {
             title: '',
             key: 'actions',
-            width: 150,
-            render: (_, row) =>
-                row.status === 'active' ? (
-                    <Button
-                        icon={<RetweetOutlined />}
-                        onClick={() => {
-                            setRecallTarget(row);
-                            recallForm.setFieldsValue({ dueAt: dayjs().add(3, 'day') });
-                        }}
-                    >
-                        Mở thu hồi
-                    </Button>
-                ) : row.status === 'recalling' ? (
-                    <Popconfirm
-                        title='Đóng đợt thu hồi?'
-                        description='Chỉ đóng được khi mọi chênh lệch đã xử lý đủ.'
-                        onConfirm={() => closeCampaignMutation.mutate(row.id)}
-                    >
-                        <Button type='primary' icon={<CheckCircleOutlined />}>
-                            Đóng đợt
-                        </Button>
-                    </Popconfirm>
-                ) : null,
+            width: 260,
+            render: (_, row) => campaignActions(row),
         },
     ];
 
@@ -636,30 +708,35 @@ const MaterialCustodyPage: React.FC = () => {
                         })
                     }
                 >
-                    Đang lọc đợt từ thông báo
+                        Đợt: {assignmentsQuery.data?.campaignLabel || 'Đang lọc theo mã hàng'}
                 </Tag>
             )}
             <div className='flex flex-col justify-between gap-3 lg:flex-row'>
-                <div className='flex flex-col gap-3 sm:flex-row lg:flex-1'>
+                <div className='flex flex-wrap gap-2 lg:flex-1'>
                     <Input.Search
                         allowClear
                         prefix={<SearchOutlined />}
-                        placeholder='Tìm vật tư, công nhân, mã hàng...'
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                        placeholder='Vật tư, tổ trưởng, chuyền, mã hàng...'
                         onSearch={(value) => {
                             setAssignmentSearch(value.trim());
                             setAssignmentPage(1);
                         }}
-                        className='sm:max-w-md'
+                        className='min-w-0 flex-1 sm:max-w-md'
                     />
+                    <Button className='sm:!hidden' aria-expanded={advanced}
+                        onClick={() => setAdvanced(!advanced)}>{advanced ? 'Gọn' : assignmentStatus ? 'Đang lọc' : 'Thêm'}</Button>
                     <Select
                         allowClear
                         placeholder='Mọi trạng thái'
                         value={assignmentStatus}
                         onChange={(value) => {
                             setAssignmentStatus(value);
+                            if (value === 'resolved') setView('all');
                             setAssignmentPage(1);
                         }}
-                        className='w-full sm:w-52'
+                        className={`w-full sm:w-52 ${advanced ? '' : 'max-sm:!hidden'}`}
                         options={Object.entries(ASSIGNMENT_STATUS).map(([value, item]) => ({
                             value,
                             label: item.label,
@@ -667,6 +744,7 @@ const MaterialCustodyPage: React.FC = () => {
                     />
                 </div>
                 <Button
+                    className={advanced ? '' : 'max-sm:!hidden'}
                     icon={<PlusOutlined />}
                     onClick={() => {
                         setOpeningBalanceOpen(true);
@@ -680,10 +758,46 @@ const MaterialCustodyPage: React.FC = () => {
                     Số dư đang giữ đầu kỳ
                 </Button>
             </div>
+            <div className='flex flex-wrap gap-2'>
+                {([
+                    ['all', 'Tất cả'], ['outstanding', 'Còn giữ'], ['overdue', 'Quá hạn'],
+                    ['upcoming', 'Trong 48 giờ'], ['unpriced', 'Thiếu giá'],
+                ] as const).map(([key, label]) => (
+                    <Button key={key} type={view === key ? 'primary' : 'default'} aria-pressed={view === key}
+                        className='max-md:!h-11 max-md:!px-3' onClick={() => {
+                            setView(key);
+                            setAssignmentPage(1);
+                            if (key !== 'all' && assignmentStatus === 'resolved') setAssignmentStatus(undefined);
+                        }}>
+                        {label}
+                    </Button>
+                ))}
+            </div>
+            {ledger && <div className='flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-3'>
+                <div className='text-sm text-slate-600'>
+                    <strong className='text-slate-900'>{ledger.openAssignments} dòng còn giữ</strong>
+                    {' · '}{ledger.activeHolderCount} người/tổ
+                    <div className='mt-1'>
+                        Giá trị đã biết: <b>{ledger.openAssignments && ledger.openAssignments === ledger.missingPriceAssignments
+                            ? 'Chưa có giá' : money(ledger.outstandingValue)}</b>
+                        {ledger.missingPriceAssignments > 0 && <span className='text-amber-800'> · {ledger.missingPriceAssignments} thiếu giá</span>}
+                    </div>
+                </div>
+                {campaignFilter && ledger.openAssignments > 0 &&
+                    <Button type='primary' className='max-md:!h-11' icon={<RollbackOutlined />}
+                        disabled={!selectedRows.length || assignmentsQuery.isFetching} onClick={() => setConfirmRows(selectedRows)}>
+                        Thu đủ hàng tốt ({selectedRows.length})
+                    </Button>}
+            </div>}
             <div className='hidden md:block'>
                 <Table
                     rowKey='id'
                     columns={assignmentColumns}
+                    rowSelection={campaignFilter ? {
+                        selectedRowKeys: selectedRows.map(row => row.id),
+                        onChange: (keys) => setChecked(keys.map(String)),
+                        getCheckboxProps: row => ({ disabled: !row.outstandingQuantity, 'aria-label': 'Chọn ' + row.materialName }),
+                    } : undefined}
                     dataSource={assignments}
                     loading={assignmentsQuery.isLoading}
                     scroll={{ x: 1050 }}
@@ -694,10 +808,14 @@ const MaterialCustodyPage: React.FC = () => {
                 {assignments.map((row) => (
                     <div key={row.id} className='rounded-md border border-slate-200 bg-white p-4 shadow-sm'>
                         <div className='flex items-start justify-between gap-2'>
-                            <div>
+                            {campaignFilter && row.outstandingQuantity > 0 && (
+                                <Checkbox aria-label={'Chọn ' + row.materialName} className='!flex min-h-11 min-w-11 !items-center !justify-center'
+                                    checked={checked.includes(row.id)} onChange={() => toggleRow(row.id)} />
+                            )}
+                            <div className='min-w-0 flex-1 break-words'>
                                 <div className='font-semibold text-slate-900'>{row.materialName}</div>
                                 <div className='text-xs text-slate-500'>
-                                    {row.holderName} · {row.itemCode}
+                                    {[row.holderName, row.lineName, row.itemCode].filter(Boolean).join(' · ')}
                                 </div>
                             </div>
                             <Tag color={row.overdue ? 'red' : ASSIGNMENT_STATUS[row.status].color}>
@@ -717,17 +835,25 @@ const MaterialCustodyPage: React.FC = () => {
                                     {fmt(row.outstandingQuantity)} {row.unit}
                                 </b>
                             </div>
+                            <div>
+                                <div className='text-xs text-slate-500'>Hạn thu</div>
+                                <b>{date(row.dueAt)}</b>
+                            </div>
+                            <div>
+                                <div className='text-xs text-slate-500'>Giá trị còn giữ</div>
+                                <b>{row.outstandingQuantity && !row.unitPrice ? 'Thiếu giá' : money(row.outstandingValue)}</b>
+                            </div>
                         </div>
-                        <div className='mt-3 flex gap-2'>
+                        <div className='mt-3 flex gap-2 [&_.ant-btn]:!h-11 [&_.ant-btn]:!min-w-11'>
                             {row.outstandingQuantity > 0 ? (
                                 <Button block icon={<RollbackOutlined />} onClick={() => openResolve(row)}>
                                     Thu hồi
                                 </Button>
                             ) : null}
                             {row.outstandingQuantity > 0 ? (
-                                <Button icon={<SwapOutlined />} onClick={() => openTransfer(row)} />
+                                <Button aria-label='Chuyển người giữ' icon={<SwapOutlined />} onClick={() => openTransfer(row)} />
                             ) : null}
-                            <Button icon={<HistoryOutlined />} onClick={() => setHistoryTarget(row)} />
+                            <Button aria-label='Lịch sử' icon={<HistoryOutlined />} onClick={() => setHistoryTarget(row)} />
                         </div>
                     </div>
                 ))}
@@ -781,21 +907,29 @@ const MaterialCustodyPage: React.FC = () => {
                     setCampaignPage(1);
                 }}
             />
-            <Table
-                rowKey='id'
-                columns={campaignColumns}
-                dataSource={campaigns}
-                loading={campaignsQuery.isLoading}
-                scroll={{ x: 850 }}
-                pagination={{
-                    current: campaignPage,
-                    pageSize: 20,
-                    total: campaignsQuery.data?.total || 0,
-                    showSizeChanger: false,
-                    onChange: setCampaignPage,
-                    simple: true,
-                }}
-            />
+            <div className='hidden md:block'>
+                <Table rowKey='id' columns={campaignColumns} dataSource={campaigns}
+                    loading={campaignsQuery.isLoading} scroll={{ x: 1060 }} pagination={false} />
+            </div>
+            <div className='divide-y divide-slate-200 md:hidden'>
+                {campaigns.map(row => (
+                    <div key={row.id} className='space-y-3 py-4'>
+                        <div className='flex flex-wrap justify-between gap-2'>
+                            <b className='break-all'>{row.itemCode} · {row.campaignCode}</b>
+                            <Tag color={CAMPAIGN_STATUS[row.status].color}>{CAMPAIGN_STATUS[row.status].label}</Tag>
+                        </div>
+                        <div className='text-sm text-slate-600'>
+                            {row.holderCount} người/tổ · {row.openAssignments} dòng còn giữ
+                            <div>Hạn thu: {date(row.dueAt)}</div>
+                        </div>
+                        {campaignValue(row)}
+                        {campaignActions(row)}
+                    </div>
+                ))}
+                {!campaigns.length && !campaignsQuery.isLoading && <Empty description='Không có đợt mã hàng' />}
+            </div>
+            <Pagination simple responsive current={campaignPage} pageSize={20} total={campaignsQuery.data?.total || 0}
+                showSizeChanger={false} onChange={setCampaignPage} />
         </div>
     );
 
@@ -881,9 +1015,18 @@ const MaterialCustodyPage: React.FC = () => {
         </div>
     );
 
+    function focusLedger(next: CustodyView) {
+        resetLedger(next);
+        setActiveTab('assignments');
+        setSearchParams(params => {
+            params.delete('campaignId');
+            return params;
+        });
+    }
     const statItems = [
         {
-            label: 'Đang giữ',
+            label: 'Dòng còn giữ',
+            select: () => focusLedger('outstanding'),
             value: summary?.openAssignments,
             detail: `${summary?.activeHolderCount || 0} người / tổ`,
             icon: <ToolOutlined />,
@@ -892,19 +1035,23 @@ const MaterialCustodyPage: React.FC = () => {
         {
             label: 'Quá hạn',
             value: summary?.overdueAssignments,
-            detail: 'Cần thu hồi ngay',
+            detail: summary?.overdueAssignments && !summary.overdueValue ? 'Chưa có giá' : money(summary?.overdueValue),
+            select: () => focusLedger('overdue'),
             icon: <WarningOutlined />,
             tone: 'text-red-700 bg-red-50',
         },
         {
-            label: 'Giá trị chưa thu',
-            value: money(summary?.outstandingValue),
-            detail: `${fmt(summary?.outstandingQuantity)} tổng số lượng`,
+            label: 'Ngoài kho',
+            value: summary?.openAssignments && summary.openAssignments === summary.missingPriceAssignments
+                ? 'Thiếu giá' : money(summary?.outstandingValue),
+            detail: summary?.missingPriceAssignments ? `${summary.missingPriceAssignments} dòng thiếu giá` : 'Giá trị chưa VAT',
+            select: () => focusLedger(summary?.missingPriceAssignments ? 'unpriced' : 'outstanding'),
             icon: <ClockCircleOutlined />,
             tone: 'text-orange-700 bg-orange-50',
         },
         {
             label: 'Kho tái sử dụng',
+            select: () => setActiveTab('reusable'),
             value: fmt(summary?.reusableAvailableQuantity),
             detail: `${summary?.reusableMaterialCount || 0} loại vật tư`,
             icon: <InboxOutlined />,
@@ -912,10 +1059,24 @@ const MaterialCustodyPage: React.FC = () => {
         },
         {
             label: 'Đợt thu hồi',
+            select: () => {
+                setCampaignPage(1);
+                setCampaignStatus('recalling');
+                setCampaignSearch('');
+                setActiveTab('campaigns');
+            },
             value: summary?.recallingCampaigns,
             detail: `${summary?.activeCampaigns || 0} đợt đang dùng`,
             icon: <RetweetOutlined />,
             tone: 'text-violet-700 bg-violet-50',
+        },
+        {
+            label: 'Hạn trong 48h',
+            value: summary?.upcomingAssignments,
+            detail: 'Dòng sắp đến hạn',
+            icon: <ClockCircleOutlined />,
+            tone: 'text-amber-800 bg-amber-50',
+            select: () => focusLedger('upcoming'),
         },
     ];
 
@@ -933,7 +1094,7 @@ const MaterialCustodyPage: React.FC = () => {
             )}
             <PageHeader
                 title='CCDC & thu hồi'
-                subtitle='Theo dõi vật tư tái sử dụng từ lúc cấp cho công nhân đến khi thu hồi theo mã hàng'
+                subtitle='Tổng quan toàn cơ sở · Giá trị tham chiếu của vật tư còn giữ, chưa VAT'
                 actions={
                     <Space wrap>
                         {canChoosePlant ? (
@@ -942,7 +1103,7 @@ const MaterialCustodyPage: React.FC = () => {
                                 onChange={(value) => {
                                     setPlantId(value);
                                     setSearchParams({});
-                                    setAssignmentPage(1);
+                                resetLedger('all');
                                 }}
                                 className='min-w-48'
                                 options={(plantsQuery.data || []).map((plant) => ({
@@ -956,7 +1117,7 @@ const MaterialCustodyPage: React.FC = () => {
                             loading={exportMutation.isPending}
                             onClick={() => exportMutation.mutate()}
                         >
-                            Xuất Excel
+                            Xuất Excel theo sổ
                         </Button>
                         <Button icon={<ReloadOutlined />} onClick={() => void invalidate()}>
                             Làm mới
@@ -964,22 +1125,23 @@ const MaterialCustodyPage: React.FC = () => {
                     </Space>
                 }
             />
-            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5'>
-                {statItems.map((item) => (
-                    <div key={item.label} className='rounded-md border border-slate-200 bg-white p-4'>
-                        <div className='flex items-center justify-between'>
-                            <div className='text-xs font-semibold text-slate-500 uppercase'>{item.label}</div>
-                            <div className={`flex h-8 w-8 items-center justify-center rounded-md ${item.tone}`}>
+            <div className='grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6'>
+                {statItems.map(item => (
+                    <button key={item.label} onClick={item.select} type='button'
+                        className='min-w-0 cursor-pointer rounded-md border border-slate-200 bg-white p-3 text-left hover:border-blue-500'>
+                        <span className='flex items-center justify-between gap-1'>
+                            <span className='text-xs font-semibold text-slate-600'>{item.label}</span>
+                            <span className={`flex size-7 shrink-0 items-center justify-center rounded-md ${item.tone}`}>
                                 {item.icon}
-                            </div>
-                        </div>
-                        <div className='mt-2 text-2xl font-bold text-slate-900'>{item.value ?? 0}</div>
-                        <div className='mt-1 text-xs text-slate-500'>{item.detail}</div>
-                    </div>
+                            </span>
+                        </span>
+                        <span className='mt-1 block break-words text-lg font-bold text-slate-900'>{summary ? item.value : '...'}</span>
+                        <span className='mt-1 block text-xs text-slate-500'>{summary ? item.detail : '...'}</span>
+                    </button>
                 ))}
             </div>
             <div className='rounded-md border border-slate-200 bg-white p-3 sm:p-5'>
-                <Tabs
+                <Tabs activeKey={activeTab} onChange={setActiveTab}
                     items={[
                         {
                             key: 'assignments',
@@ -1021,6 +1183,27 @@ const MaterialCustodyPage: React.FC = () => {
                 />
             </div>
 
+            <Modal title='Thu đủ vật tư còn tốt' open={confirmRows.length > 0} okText='Nhập kho tái sử dụng'
+                footer={(_, { OkBtn, CancelBtn }) => <div className='flex flex-col-reverse justify-end gap-2 sm:flex-row [&_.ant-btn]:!m-0 [&_.ant-btn]:!h-11'>
+                    <CancelBtn /><OkBtn />
+                </div>}
+                cancelText='Quay lại' confirmLoading={batchMutation.isPending}
+                onCancel={() => !batchMutation.isPending && setConfirmRows([])}
+                onOk={() => batchMutation.mutate()}>
+                <div className='mb-2 text-sm font-semibold'>Đợt {assignmentsQuery.data?.campaignLabel} · {confirmRows.length} dòng</div>
+                <div className='max-h-[48dvh] divide-y divide-slate-200 overflow-y-auto'>
+                    {confirmRows.map(row => (
+                        <div key={row.id} className='flex justify-between gap-2 py-3'>
+                            <div className='min-w-0 break-words'>
+                                <b>{row.materialName} {row.materialCode}</b>
+                                <div className='text-xs text-slate-600'>{[row.holderName, row.lineName].filter(Boolean).join(' · ')}</div>
+                            </div>
+                            <strong className='shrink-0'>{fmt(row.outstandingQuantity)} {row.unit}</strong>
+                        </div>
+                    ))}
+                </div>
+                <Alert type='info' title='Xác nhận đã nhận đủ, tất cả đều dùng được. Không cộng vào kho mua mới.' />
+            </Modal>
             <Modal
                 title={`Thu hồi · ${resolveTarget?.materialName || ''}`}
                 open={Boolean(resolveTarget)}
@@ -1113,7 +1296,7 @@ const MaterialCustodyPage: React.FC = () => {
                     {reissueTarget?.availableReferenceValue === undefined && (
                         <Form.Item
                             name='referenceUnitPrice'
-                            label='Đơn giá tham chiếu tồn cũ (đ)'
+                            label='Đơn giá tham chiếu của toàn bộ số tồn dùng được (đ)'
                             rules={[{ required: true, message: 'Xác nhận đơn giá tồn cũ' }]}
                             extra='Chỉ dùng theo dõi giá trị đang giữ, không ghi thêm chi phí.'
                         >
@@ -1288,7 +1471,7 @@ const MaterialCustodyPage: React.FC = () => {
                     className='mb-4'
                     type='warning'
                     showIcon
-                    message={`Hệ thống sẽ đánh dấu ${recallTarget?.assignmentCount || 0} dòng cấp phát và gửi thông báo cho cấp quản lý.`}
+                    title={`Đợt ${recallTarget?.campaignCode} còn ${recallTarget?.openAssignments || 0} dòng tại ${recallTarget?.holderCount || 0} người/tổ. Hệ thống sẽ gửi thông báo cho quản lý.`}
                 />
                 <Form form={recallForm} layout='vertical' onFinish={(values) => recallMutation.mutate(values)}>
                     <Form.Item name='dueAt' label='Hạn phải thu hồi' rules={[{ required: true }]}>
@@ -1304,7 +1487,7 @@ const MaterialCustodyPage: React.FC = () => {
                 title='Lịch sử trách nhiệm vật tư'
                 open={Boolean(historyTarget)}
                 onClose={() => setHistoryTarget(null)}
-                width={560}
+                size={560}
             >
                 {historyTarget ? (
                     <Descriptions

@@ -158,7 +158,7 @@ const buildMaterialSearchIndex = (materials: Material[]): MaterialSearchItem[] =
     materials.map((m) => {
         const code = m.code ?? '';
         const name = m.name ?? '';
-        const unit = m.unit ?? '';
+        const unit = m.purchasePack?.unit || m.unit || '';
         const category = m.category ?? '';
         const codeNorm = normalizeSearchText(code);
         const nameNorm = normalizeSearchText(name);
@@ -178,7 +178,7 @@ const buildMaterialSearchIndex = (materials: Material[]): MaterialSearchItem[] =
             nameCompact: compactSearchText(name),
             unitNorm,
             categoryNorm,
-            searchText: normalizeSearchText([code, name, unit, category, m.description].filter(Boolean).join(' ')),
+            searchText: normalizeSearchText([code, name, unit, m.unit, category, m.description].filter(Boolean).join(' ')),
         };
     });
 
@@ -436,7 +436,7 @@ const MaterialDropdownOption = React.memo(({ item, query }: { item: MaterialSear
                 fontSize: 12,
             }}
         >
-            <span>ĐVT: {highlightMatch(item.unit || '-', query)}</span>
+            <span>ĐVT: {highlightMatch(item.unit || '-', query)}{item.raw.purchasePack ? ` · ${item.raw.purchasePack.size} ${item.raw.unit}` : ''}</span>
             {item.category ? <span>Nhóm: {highlightMatch(item.category, query)}</span> : null}
         </div>
     </div>
@@ -980,7 +980,7 @@ const ModalForm: React.FC<ModalFormProps> = ({
             return {
                 materialId: matchedMaterial?.id ?? r.materialId,
                 materialName: matchedMaterial?.name ?? r.materialName,
-                unit: matchedMaterial?.unit || r.unit,
+                unit: r.unit || matchedMaterial?.unit,
                 proposedBy: r.proposedBy,
                 purpose: r.purpose,
                 plantId: r.plantId || undefined,
@@ -1056,7 +1056,7 @@ const ModalForm: React.FC<ModalFormProps> = ({
         updateRow(key, {
             materialId: material.id,
             materialName: material.name,
-            unit: material.unit || '',
+            unit: items.find((row) => row.key === key)?.unit || material.unit || '',
         });
         markRecent([key]);
     };

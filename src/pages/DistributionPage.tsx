@@ -28,6 +28,7 @@ import {
     EditOutlined,
     EyeOutlined,
     FilterOutlined,
+    InboxOutlined,
     MessageOutlined,
     PlusOutlined,
     ReloadOutlined,
@@ -43,6 +44,7 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import ExpressDispatchModal from '../components/ExpressDispatchModal';
 import ContextChatDrawer from '../components/chat/ContextChatDrawer';
 import InternalDistributionModal from '../components/InternalDistributionModal';
+import QuickIssueDrawer from '../components/QuickIssueDrawer';
 import SupplyCompensationModal from '../components/SupplyCompensationModal';
 import SupplyDistributionModal from '../components/SupplyDistributionModal';
 import ConfirmAction from '../components/shared/ConfirmAction';
@@ -113,8 +115,8 @@ const STATUS_OPTIONS: Array<{ value: DistributionStatus; label: string }> = [
 ];
 
 const TYPE_OPTIONS: Array<{ value: DistributionType; label: string }> = [
-    { value: 'facility_transfer', label: 'Lien co so' },
-    { value: 'internal_issue', label: 'Noi bo' },
+    { value: 'facility_transfer', label: 'Liên cơ sở' },
+    { value: 'internal_issue', label: 'Nội bộ' },
 ];
 
 // Helpers
@@ -190,6 +192,9 @@ const StatusSteps: React.FC<{ status: DistributionStatus }> = ({ status }) => {
 };
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
+const missingPrices = (record: Distribution) =>
+    record.items.filter((item) => item.quantity > 0 && !item.unitPrice && !item.totalPrice && !item.totalWithVat).length;
+
 const DistributionPage: React.FC = () => {
     const { message, notification } = App.useApp();
     const queryClient = useQueryClient();
@@ -212,6 +217,7 @@ const DistributionPage: React.FC = () => {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [createOpen, setCreateOpen] = useState(false);
     const [internalOpen, setInternalOpen] = useState(false);
+    const [quickOpen, setQuickOpen] = useState(false);
     const [expressOpen, setExpressOpen] = useState(false);
     const [compensationOpen, setCompensationOpen] = useState(false);
     const [plantComp, setPlantComp] = useState<{ plantName: string; shortages: SupplyShortage[] } | null>(null);
@@ -397,6 +403,8 @@ const DistributionPage: React.FC = () => {
         await Promise.all([
             queryClient.invalidateQueries({ queryKey: ['materials', 'distributions'] }),
             queryClient.invalidateQueries({ queryKey: ['materials', 'inventory'] }),
+            queryClient.invalidateQueries({ predicate: ({ queryKey }) =>
+                /^(material-report-|facility-cost-report)/.test(String(queryKey[0])) }),
             queryClient.invalidateQueries({ queryKey: ['materials', 'supply-requests'] }),
             queryClient.invalidateQueries({ queryKey: ['materials', 'supply-shortages'] }),
             id ? queryClient.invalidateQueries({ queryKey: ['materials', 'distribution', id] }) : Promise.resolve(),
@@ -490,12 +498,12 @@ const DistributionPage: React.FC = () => {
             ),
         },
         {
-            title: 'LOAI',
+            title: 'LOẠI',
             key: 'distributionType',
             width: 120,
             render: (_v, r) => (
                 <Tag color={r.distributionType === 'internal_issue' ? 'green' : 'blue'}>
-                    {r.distributionType === 'internal_issue' ? 'Noi bo' : 'Lien co so'}
+                    {r.distributionType === 'internal_issue' ? 'Nội bộ' : 'Liên cơ sở'}
                 </Tag>
             ),
         },
@@ -513,9 +521,16 @@ const DistributionPage: React.FC = () => {
             },
         },
         {
-            title: 'ĐẾN CƠ SỞ',
+            title: 'NƠI NHẬN',
             key: 'toPlant',
-            render: (_v, r) => (
+            render: (_v, r) => r.distributionType === 'internal_issue' ? (
+                <div className='flex flex-col gap-0.5'>
+                    <span className='font-semibold text-slate-800'>{r.holderName || r.requesterName || 'Nội bộ'}</span>
+                    <span className='text-xs text-slate-500'>
+                        {[r.targetLine, r.usageItemCode && 'Mã ' + r.usageItemCode].filter(Boolean).join(' · ') || r.targetDepartment}
+                    </span>
+                </div>
+            ) : (
                 <div className='flex flex-col gap-0.5'>
                     <span className='font-semibold text-slate-800'>{r.toPlant?.name || '-'}</span>
                     <span className='text-xs text-slate-500'>{r.toPlant?.code || r.toPlantId}</span>
@@ -529,7 +544,13 @@ const DistributionPage: React.FC = () => {
             align: 'right',
             render: (_v, r) => {
                 const total = r.items.reduce((s, i) => s + (i.totalWithVat ?? 0), 0);
-                return <span className='font-semibold text-slate-700'>{total > 0 ? fmt(total) : '-'}</span>;
+                const missing = missingPrices(r);
+                return (
+                    <div className='font-semibold text-slate-700'>
+                        {total > 0 ? fmt(total) : '-'}
+                        {missing > 0 && <div className='text-xs font-medium text-amber-800'>{missing} dòng thiếu giá</div>}
+                    </div>
+                );
             },
         },
         {
@@ -789,6 +810,10 @@ const DistributionPage: React.FC = () => {
                             />
                         )}
                         <div className='ml-auto flex flex-wrap items-center gap-2'>
+                            <Button icon={<InboxOutlined />} onClick={() => setQuickOpen(true)}
+                                className='!border-emerald-700 !bg-emerald-700 !text-white hover:!bg-emerald-800 max-sm:!h-11'>
+                                Cấp nhanh
+                            </Button>
                             {isMobile ? (
                                 /* Mobile: icon-only buttons */
                                 <>
@@ -852,7 +877,7 @@ const DistributionPage: React.FC = () => {
                         <Input
                             allowClear
                             prefix={<SearchOutlined className='text-slate-400' />}
-                            placeholder='Tìm mã phiếu...'
+                            placeholder='Phiếu, người nhận, mã hàng...'
                             className='flex-1'
                             value={draft.search}
                             onChange={(e) => setDraft((d) => ({ ...d, search: e.target.value }))}
@@ -932,7 +957,7 @@ const DistributionPage: React.FC = () => {
                         <Input
                             allowClear
                             prefix={<SearchOutlined className='text-slate-400' />}
-                            placeholder='Tìm mã phiếu, mã đề xuất...'
+                            placeholder='Mã phiếu, tổ trưởng, mã hàng, vật tư...'
                             style={{ width: 220 }}
                             value={draft.search}
                             onChange={(e) => setDraft((d) => ({ ...d, search: e.target.value }))}
@@ -1054,7 +1079,7 @@ const DistributionPage: React.FC = () => {
                                             </div>
                                             <div className='truncate text-sm font-medium text-slate-700'>
                                                 {r.distributionType === 'internal_issue'
-                                                    ? 'Nội bộ'
+                                                    ? [r.targetLine, r.holderName || r.requesterName, r.usageItemCode].filter(Boolean).join(' · ') || 'Nội bộ'
                                                     : r.toPlant?.name || r.toPlantId || '—'}
                                             </div>
                                             <div className='mt-0.5 flex items-center gap-2 text-xs text-slate-400'>
@@ -1072,6 +1097,9 @@ const DistributionPage: React.FC = () => {
                                                     </>
                                                 )}
                                             </div>
+                                            {missingPrices(r) > 0 && (
+                                                <div className='text-xs text-amber-800'>{missingPrices(r)} dòng thiếu giá</div>
+                                            )}
                                         </div>
                                         <RightOutlined className='shrink-0 text-xs text-slate-300' />
                                     </div>
@@ -1138,7 +1166,18 @@ const DistributionPage: React.FC = () => {
                 )}
             </div>
 
-            {/* Create modal — SR-only flow via SupplyDistributionModal */}
+            {isCS1Manager && quickOpen && (
+                <QuickIssueDrawer
+                    plantId={MAIN_PLANT_ID}
+                    onClose={() => setQuickOpen(false)}
+                    onSuccess={(record) => {
+                        setQuickOpen(false);
+                        setSelectedId(record.id);
+                        void invalidate(record.id);
+                        void queryClient.invalidateQueries({ queryKey: ['material-custody'] });
+                    }}
+                />
+            )}
             {isCS1Manager && (
                 <InternalDistributionModal
                     open={internalOpen}
@@ -1260,13 +1299,14 @@ const DistributionPage: React.FC = () => {
                                 >
                                     Trao đổi
                                 </Button>
-                                {isCS1Manager && (
+                            {isCS1Manager && (['draft', 'pending'].includes(detail.status) ||
+                                    missingPrices(detail) > 0) && (
                                     <Button
                                         icon={<EditOutlined />}
                                         onClick={() => setEditPriceOpen(true)}
                                         block={isMobile}
                                     >
-                                        Cập nhật giá
+                                        {['draft', 'pending'].includes(detail.status) ? 'Cập nhật giá' : 'Bổ sung giá thiếu'}
                                     </Button>
                                 )}
                                 {detail.status === 'draft' &&
@@ -1437,7 +1477,13 @@ const DistributionPage: React.FC = () => {
                                         ...(detail.confirmedBy
                                             ? [{ label: 'Người xác nhận', value: resolveUser(detail.confirmedBy) }]
                                             : []),
-                                        ...(detail.requesterName
+                                        ...(detail.holderType === 'team' && detail.holderName
+                                            ? [{ label: 'Người giữ (tổ)', value: detail.holderName }]
+                                            : []),
+                                        ...(detail.usageItemCode
+                                            ? [{ label: 'Mã hàng / đợt', value: [detail.usageItemCode, detail.usageCampaignCode].filter(Boolean).join(' · ') }]
+                                            : []),
+                                        ...(detail.requesterName && detail.requesterName !== detail.holderName
                                             ? [{ label: 'Người xin cấp', value: detail.requesterName }]
                                             : []),
                                         ...(detail.targetDepartment
@@ -1601,6 +1647,7 @@ const DistributionPage: React.FC = () => {
                                     onClose={() => setEditPriceOpen(false)}
                                     onSuccess={async () => {
                                         setEditPriceOpen(false);
+                                        void queryClient.invalidateQueries({ queryKey: ['material-custody'] });
                                         await invalidate(detail.id);
                                     }}
                                     updateMutation={updateMutation}
@@ -1696,20 +1743,30 @@ const EditDistributionPriceModal: React.FC<EditDistributionPriceModalProps> = ({
         total: rows.reduce((s, r) => s + r.totalWithVat, 0),
     };
 
+    const locked = ['distributed', 'confirmed'].includes(distribution.status);
+    const priceLocked = (index: number) => {
+        const item = distribution.items[index];
+        return locked && Boolean(!item?.quantity || item.unitPrice || item.totalPrice || item.totalWithVat);
+    };
+
     const handleOk = async () => {
-        await updateMutation.mutateAsync({
+        updateMutation.mutate({
             id: distribution.id,
             data: {
-                items: rows.map((r) => ({
+                items: rows.filter((row) => !priceLocked(row.index)).map((r) => ({
                     index: r.index,
                     unitPrice: r.unitPrice,
                     vatRate: r.vatRate,
                     note: r.note || undefined,
                 })),
             },
+        }, {
+            onSuccess: () => {
+                message.success('Cập nhật giá thành công!');
+                onSuccess();
+            },
+            onError: (error) => message.error(error.message || 'Không cập nhật được giá'),
         });
-        message.success('Cập nhật giá thành công!');
-        onSuccess();
     };
 
     const columns: TableColumnsType<EditItemRow> = [
@@ -1723,6 +1780,7 @@ const EditDistributionPriceModal: React.FC<EditDistributionPriceModalProps> = ({
             width: 130,
             render: (_v, r) => (
                 <InputNumber
+                    disabled={priceLocked(r.index)}
                     size='small'
                     min={0}
                     value={r.unitPrice}
@@ -1739,6 +1797,7 @@ const EditDistributionPriceModal: React.FC<EditDistributionPriceModalProps> = ({
             width: 80,
             render: (_v, r) => (
                 <InputNumber
+                    disabled={priceLocked(r.index)}
                     size='small'
                     min={0}
                     max={100}
@@ -1812,6 +1871,7 @@ const EditDistributionPriceModal: React.FC<EditDistributionPriceModalProps> = ({
                         <div>
                             <div className='mb-1 text-xs text-slate-400'>Đơn giá</div>
                             <InputNumber
+                                disabled={priceLocked(r.index)}
                                 size='large'
                                 min={0}
                                 value={r.unitPrice}
@@ -1824,6 +1884,7 @@ const EditDistributionPriceModal: React.FC<EditDistributionPriceModalProps> = ({
                         <div>
                             <div className='mb-1 text-xs text-slate-400'>VAT%</div>
                             <InputNumber
+                                disabled={priceLocked(r.index)}
                                 size='large'
                                 min={0}
                                 max={100}
@@ -1836,7 +1897,7 @@ const EditDistributionPriceModal: React.FC<EditDistributionPriceModalProps> = ({
                         </div>
                         <div className='col-span-2'>
                             <div className='mb-1 text-xs text-slate-400'>Ghi chú</div>
-                            <Input value={r.note} onChange={(e) => patch(r.index, 'note', e.target.value)} />
+                            <Input disabled={locked} value={r.note} onChange={(e) => patch(r.index, 'note', e.target.value)} />
                         </div>
                         {r.totalWithVat > 0 && (
                             <div className='col-span-2 text-right text-sm font-bold text-slate-900'>

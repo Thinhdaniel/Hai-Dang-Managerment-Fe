@@ -67,7 +67,20 @@ export const MATERIAL_COST_TYPE_OPTIONS: { value: MaterialCostType; label: strin
     Object.keys(MATERIAL_COST_TYPE_LABEL) as MaterialCostType[]
 ).map((value) => ({ value, label: MATERIAL_COST_TYPE_LABEL[value] }));
 
-export interface Material {
+export const ISSUE_POLICY_LABEL = {
+    consumable: 'Tiêu hao',
+    replacement: 'Thay thế',
+    recoverable: 'Thu hồi theo mã hàng',
+} as const;
+export type IssuePolicy = keyof typeof ISSUE_POLICY_LABEL;
+export const issuePolicyOptions = Object.entries(ISSUE_POLICY_LABEL).map(([value, label]) => ({ value, label }));
+
+interface MaterialPolicy {
+    issuePolicy?: IssuePolicy;
+    purchasePack?: { unit: string; size: number } | null;
+}
+
+export interface Material extends MaterialPolicy {
     id: string;
     code: string;
     name: string;
@@ -88,7 +101,7 @@ export interface Material {
     deletedAt?: string | null;
 }
 
-export interface MaterialPayload {
+export interface MaterialPayload extends MaterialPolicy {
     code?: string;
     name: string;
     category?: string;
@@ -103,6 +116,7 @@ export interface MaterialPayload {
 }
 
 export interface MaterialQueryParams {
+    issuePolicy?: IssuePolicy;
     search?: string;
     code?: string;
     category?: string;
@@ -274,6 +288,8 @@ export interface ConsolidatePurchaseRequestsPayload {
 }
 
 export interface PurchaseOrderItem {
+    stockUnit?: string;
+    unitsPerPurchase?: number;
     purchaseRequestId?: string;
     purchaseRequestCode?: string;
     sourceLines?: Array<{
@@ -385,6 +401,7 @@ export interface PurchaseOrderQueryParams {
 }
 
 export interface ReceivePurchaseOrderPayload {
+    requestId?: string;
     plantId?: string;
     receiptScanId?: string;
     items?: Array<{ index: number; quantityReceived: number; markShortage?: boolean; note?: string }>;
@@ -581,6 +598,7 @@ export interface InventoryTransactionQueryParams {
 }
 
 export interface DistributionItem {
+    issuePolicy?: IssuePolicy;
     id?: string;
     materialId?: string;
     material?: Material;
@@ -629,6 +647,9 @@ export interface DistributionItemPayload {
 }
 
 export interface Distribution {
+    totalAmount?: number;
+    totalVatAmount?: number;
+    totalWithVat?: number;
     id: string;
     distributionCode?: string;
     distributionType?: DistributionType;
@@ -655,6 +676,8 @@ export interface Distribution {
     holderCode?: string;
     holderName?: string;
     usageCampaignId?: string;
+    usageItemCode?: string;
+    usageCampaignCode?: string;
     expectedReturnAt?: string;
     targetDepartment?: string;
     targetLine?: string;
@@ -697,7 +720,39 @@ export interface DistributionPayload {
     note?: string;
 }
 
+export interface QuickIssueMaterial {
+    materialId: string;
+    name: string;
+    code?: string;
+    unit: string;
+    issuePolicy: IssuePolicy;
+    currentStock: number;
+    wholeOnly: boolean;
+    lastIssuedAt?: string;
+    lastPrice?: { unitPrice: number; vatRate: number; date?: string };
+}
+
+export interface QuickIssueOptions {
+    plantId: string;
+    materials: QuickIssueMaterial[];
+    teams: { holderName: string; targetLine: string }[];
+}
+
+export interface QuickIssuePayload {
+    requestId: string;
+    targetLine: string;
+    holderName: string;
+    usageCampaignId?: string;
+    items: (Pick<QuickIssueMaterial, 'materialId' | 'unit' | 'issuePolicy'> & {
+        quantity: number;
+        unitPrice: number;
+        vatRate: number;
+        note?: string;
+    })[];
+}
+
 export interface InternalDistributionPayload {
+    requestId?: string;
     distributedAt?: string;
     requesterName: string;
     holderType?: 'employee' | 'team';
@@ -747,6 +802,9 @@ export interface MaterialReportSummary {
     totalMonthlyCost?: number;
     totalPurchaseCost?: number;
     totalDistributionCost?: number;
+    legacyReceiptCount?: number;
+    missingPurchasePrices?: number;
+    missingDistributionPrices?: number;
     totalRefund?: number;
     totalNetPurchaseCost?: number;
     totalPriceVariance?: number;
@@ -765,6 +823,7 @@ export interface MaterialMonthlyCostPoint {
 }
 
 export interface MaterialCostByPeriodPoint {
+    grossAmount?: number;
     period: string;
     totalAmount: number;
     /** Phần mua vật tư vận hành (tiêu hao + linh kiện + chưa phân loại) — net sau hoàn trả. */
@@ -909,7 +968,13 @@ export const materialService = {
 
     delete: (id: string): Promise<void> => api.delete(`${MATERIALS_BASE}/${id}`),
 
-    exportExcel: () => downloadFile(`${MATERIALS_BASE}/export-excel`, 'danh-muc-vat-tu.xlsx'),
+    exportExcel: (filters: MaterialQueryParams = {}) => {
+        const query = new URLSearchParams();
+        for (const key of ['search', 'category', 'issuePolicy', 'isActive'] as const) {
+            if (filters[key] != null) query.set(key, String(filters[key]));
+        }
+        return downloadFile(`${MATERIALS_BASE}/export-excel?${query}`, 'danh-muc-vat-tu.xlsx');
+    },
 
     downloadTemplate: () => downloadFile(`${MATERIALS_BASE}/import-template`, 'mau-nhap-vat-tu.xlsx'),
 
@@ -1310,6 +1375,10 @@ export const inventoryService = {
 };
 
 export const distributionService = {
+    quickOptions: () => api.get<QuickIssueOptions>(`${DISTRIBUTIONS_BASE}/internal/quick-options`),
+    quickIssue: (data: QuickIssuePayload) =>
+        api.post<Distribution, QuickIssuePayload>(`${DISTRIBUTIONS_BASE}/internal/quick`, data),
+
     getAll: (params?: DistributionQueryParams): Promise<DistributionListApiResponse> =>
         api.get<DistributionListApiResponse>(DISTRIBUTIONS_BASE, { params }),
 
@@ -1474,6 +1543,7 @@ export const expressDispatchService = {
 // ─── Return Records ───────────────────────────────────────────────────────────
 
 export interface ReturnRecordItem {
+    sourceItemIndex?: number;
     materialId?: string;
     materialName: string;
     unit: string;
@@ -1501,11 +1571,13 @@ export interface ReturnRecord {
 }
 
 export interface ReturnRecordPayload {
+    requestId?: string;
     purchaseOrderId: string;
     items: Array<{
         materialId?: string;
         materialName: string;
         unit: string;
+        sourceItemIndex?: number;
         quantityReturned: number;
         unitPrice: number;
         vatRate: number;

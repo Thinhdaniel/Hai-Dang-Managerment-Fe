@@ -13,6 +13,8 @@ export interface FacilityCostQueryParams {
 }
 
 export interface FacilityCostSummary {
+    missingDistributionPrices?: number;
+    missingSelfPurchasePrices?: number;
     materialDistributionCost: number;
     materialSelfPurchaseCost: number;
     materialTotalCost: number;

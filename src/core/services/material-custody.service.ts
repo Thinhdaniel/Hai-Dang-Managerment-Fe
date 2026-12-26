@@ -22,7 +22,19 @@ export interface MaterialRecipient {
     updatedAt?: string;
 }
 
-export interface MaterialUsageCampaign {
+export type CustodyView = 'all' | 'outstanding' | 'overdue' | 'upcoming' | 'unpriced';
+
+interface CustodyTotals {
+    openAssignments: number;
+    overdueAssignments: number;
+    upcomingAssignments: number;
+    missingPriceAssignments: number;
+    outstandingValue: number;
+    overdueValue: number;
+    activeHolderCount: number;
+}
+
+export interface MaterialUsageCampaign extends CustodyTotals {
     id: string;
     campaignCode: string;
     plantId: string;
@@ -120,13 +132,9 @@ export interface ReusableMovement {
     occurredAt: string;
 }
 
-export interface MaterialCustodySummary {
+export interface MaterialCustodySummary extends CustodyTotals {
     totalAssignments: number;
-    openAssignments: number;
-    overdueAssignments: number;
     outstandingQuantity: number;
-    outstandingValue: number;
-    activeHolderCount: number;
     lostQuantity: number;
     damagedQuantity: number;
     reusableMaterialCount: number;
@@ -200,7 +208,12 @@ export const materialCustodyService = {
         api.get(`${BASE}/summary`, { params: { plantId } }),
     exportReport: (params?: Record<string, unknown>): Promise<Blob> =>
         api.get(`${BASE}/export`, { params, responseType: 'blob' }),
-    getAssignments: (params?: Record<string, unknown>): Promise<PaginatedResponse<MaterialCustodyAssignment>> =>
+    returnUsableBatch: (data: { campaignId: string; items: { id: string; quantity: number }[] }) =>
+        api.post<{ count: number }, typeof data>(`${BASE}/assignments/return-usable`, data),
+    getAssignments: (params?: Record<string, unknown>): Promise<PaginatedResponse<MaterialCustodyAssignment> & {
+        summary: CustodyTotals;
+        campaignLabel?: string;
+    }> =>
         api.get(`${BASE}/assignments`, { params }),
     getAssignmentMovements: (
         id: string
